@@ -19,7 +19,7 @@ A single "you will sell 300" forecast hides the risk. ShelfSignal forecasts a lo
 value (P10, P50, P90) of each product's demand over the next 1 to 8 weeks, then turns that and your
 stock on hand into an order quantity.
 
-![Dashboard with revenue at risk, reorder list and a product forecast](docs/screenshot.png)
+![Reorder list with a mini forecast per product and one product's forecast chart](docs/screenshot.png)
 
 *The demo uses real sales data with **made-up stock levels** (the dataset has none), labelled as
 "assumed" in the interface.*
@@ -34,7 +34,7 @@ uv run shelfsignal serve      # http://127.0.0.1:8000
 ```
 
 The repository ships a trained model and a small data sample, so this works with no downloads.
-Upload your own file on the page, or with curl:
+Drag your own file onto the page (or click to choose it), or use curl:
 
 ```bash
 curl -F sales=@src/shelfsignal/static/example-sales.csv -F lead_days=14 \
@@ -177,4 +177,6 @@ Repository](https://doi.org/10.24432/C5CG6D), licensed
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: non-product lines and cancelled
 sales removed, aggregated to weekly totals per product; the committed sample keeps 300 products.
 
-Code is [MIT licensed](LICENSE).
+Code is [MIT licensed](LICENSE). The interface fonts, Bricolage Grotesque and Instrument
+Sans (from the `@fontsource-variable` packages), are under the SIL Open Font License; the licences are
+[beside the font files](src/shelfsignal/static/fonts).
