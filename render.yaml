@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: shelfsignal
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: SHELFSIGNAL_ADMIN_TOKEN
+        sync: false
