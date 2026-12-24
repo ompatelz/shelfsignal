@@ -73,20 +73,7 @@ The tests use made-up files shaped like these exports, not exports from a real s
 
 ## How it works
 
-```mermaid
-flowchart LR
-  raw[UCI Online Retail II] -->|shelfsignal prepare| weekly[Weekly demand per product]
-  weekly --> train[LightGBM quantile models]
-  weekly --> cal[Range calibration on earlier cut-offs] --> gate
-  train --> gate{Beats the champion<br/>on a 12-week holdout?}
-  gate -->|yes| champion[(Champion model)]
-  gate -->|no| history[(Registry: SQLite + files)]
-  champion --> history
-  upload[Sales + stock CSV] --> api[FastAPI]
-  champion --> api
-  api --> ui[Dashboard: reorder list]
-  weekly --> drift[Drift check] --> history
-```
+![Architecture. Training: UCI Online Retail II lines become weekly demand per product; LightGBM quantile models are trained and calibrated, then scored on a 12-week holdout. Every candidate is recorded in the registry and the champion is replaced only if the candidate wins. A drift check compares recent demand using the champion and records its result. Serving: an uploaded sales and stock CSV goes to FastAPI, which forecasts with the champion model; reorder rules then produce the list shown on the dashboard and downloadable as CSV.](docs/architecture.svg)
 
 - **Model.** One LightGBM model per quantile, shared by all products. Demand is divided by each
   product's recent sales level, and the horizon is a feature, so multi-week totals are forecast

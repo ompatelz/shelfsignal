@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" width="900" height="640" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>ShelfSignal architecture</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4f625a"/></marker></defs>
+<rect width="900" height="640" rx="14" fill="#f3f6f2"/>
+<text x="30" y="34" font-size="16" fill="#0d5c45" font-weight="700" text-anchor="start">Training and model registry</text>
+<rect x="30" y="52" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="130.0" y="77" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">UCI Online Retail II</text>
+<text x="130.0" y="96" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">raw sale lines</text>
+<rect x="30" y="160" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="130.0" y="185" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Weekly demand</text>
+<text x="130.0" y="204" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">per product</text>
+<rect x="350" y="160" width="210" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="455.0" y="185" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Train and calibrate</text>
+<text x="455.0" y="204" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">3 LightGBM quantile models</text>
+<rect x="670" y="160" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="770.0" y="185" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Promotion gate</text>
+<text x="770.0" y="204" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">scored on a 12-week holdout</text>
+<rect x="670" y="280" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="770.0" y="305" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Registry</text>
+<text x="770.0" y="324" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">SQLite + model files</text>
+<rect x="350" y="280" width="210" height="58" rx="10" fill="#0d5c45" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="455.0" y="305" font-size="14" fill="#fff" font-weight="600" text-anchor="middle">Champion model</text>
+<text x="455.0" y="324" font-size="12" fill="#d6e8de" font-weight="400" text-anchor="middle">the latest one promoted</text>
+<rect x="30" y="280" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="130.0" y="305" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Drift check</text>
+<text x="130.0" y="324" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">demand shift and coverage</text>
+<path d="M130 110V158" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="140" y="139" font-size="12" fill="#4f625a" font-weight="400" text-anchor="start">shelfsignal prepare</text>
+<path d="M230 189H348" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M560 189H668" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M770 218V278" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="780" y="246" font-size="12" fill="#4f625a" font-weight="400" text-anchor="start">every candidate</text>
+<text x="780" y="262" font-size="12" fill="#4f625a" font-weight="400" text-anchor="start">is recorded</text>
+<path d="M700 218L562 290" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="645" y="240" font-size="12" fill="#4f625a" font-weight="400" text-anchor="end">promoted if it wins</text>
+<path d="M130 218V278" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M350 309H232" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="291" y="301" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">model</text>
+<path d="M130 338V366H770V340" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="610" y="384" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">result is recorded</text>
+<text x="30" y="444" font-size="16" fill="#0d5c45" font-weight="700" text-anchor="start">Serving a request</text>
+<rect x="30" y="464" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="130.0" y="489" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Sales and stock CSV</text>
+<text x="130.0" y="508" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">your upload</text>
+<rect x="350" y="464" width="210" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="455.0" y="489" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">FastAPI</text>
+<text x="455.0" y="508" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">validate, weekly totals, forecast</text>
+<rect x="670" y="464" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="770.0" y="489" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Reorder rules</text>
+<text x="770.0" y="508" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">status, order quantity, risk</text>
+<rect x="670" y="560" width="200" height="58" rx="10" fill="#fff" stroke="#0d5c45" stroke-width="1.5"/>
+<text x="770.0" y="585" font-size="14" fill="#10221b" font-weight="600" text-anchor="middle">Dashboard</text>
+<text x="770.0" y="604" font-size="12" fill="#4f625a" font-weight="400" text-anchor="middle">reorder list, CSV download</text>
+<path d="M230 493H348" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M455 338V462" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="465" y="420" font-size="12" fill="#4f625a" font-weight="400" text-anchor="start">forecasts with</text>
+<path d="M560 493H668" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+<path d="M770 522V558" fill="none" stroke="#4f625a" stroke-width="1.5" marker-end="url(#a)"/>
+</svg>
