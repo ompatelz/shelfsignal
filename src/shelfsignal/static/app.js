@@ -168,6 +168,24 @@ function csvCell(value) {
   return /[",;\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
+// The products in the list as a stock file to fill in: levels from an uploaded stock file are kept,
+// made-up ones are left blank so that they can never be read back as real.
+function stockSheet(list) {
+  const rows = list.map((i) => [i.sku, i.description, i.stock_assumed ? "" : i.on_hand,
+    i.stock_assumed ? "" : i.lead_time_days]);
+  return [["sku", "description", "on_hand", "lead_time_days"], ...rows]
+    .map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+function save(filename, text) {
+  const link = document.createElement("a");
+  // the byte order mark makes Excel read it as UTF-8
+  link.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv" }));
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function download() {
   const head = ["sku", "description", "status", "order_qty", "on_hand_used", "stock_source", "lead_time_days",
     "days_until_out_likely", "days_until_out_high_demand", "cover_weeks", "demand_low", "demand_likely",
@@ -176,13 +194,8 @@ function download() {
     i.stock_assumed ? "ASSUMED (made up)" : "your stock file", i.lead_time_days,
     i.days_left ?? "over 56", i.days_left_early ?? "over 56", i.window_weeks, i.demand_p10, i.demand_p50,
     i.demand_p90, priced ? i.price : "", priced ? i.revenue_at_risk : ""]);
-  // the byte order mark makes Excel read it as UTF-8
-  const text = "\ufeff" + [head, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  link.download = `reorder-list-${asOf}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  const text = [head, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  save(`reorder-list-${asOf}.csv`, text);
 }
 
 function drawTimeline() {
@@ -288,6 +301,7 @@ function show(data, source, demo = false) {
     : !priced ? "(your file gives no usable prices)" : currency ? "in your file" : "in your file (in its price units)";
   $("t-sales").textContent = demo ? "Real sales" : "Your sales";
   $("t-stock").textContent = !assumed ? "your stock levels" : assumed === data.products ? "assumed stock" : "partly assumed stock";
+  if (!demo && assumed) $("t-stock").textContent = assumed === data.products ? "MADE-UP stock, so only an example" : "partly MADE-UP stock";
   let note = `${source}. Forecast from sales up to ${data.as_of}.`;
   if (data.assumed_stock_count) {
     note += ` Stock levels for ${data.assumed_stock_count} of ${data.products} products are ASSUMED (made up), so their run-out dates are illustrative. Upload a stock file to use real levels.`;
@@ -309,6 +323,9 @@ function show(data, source, demo = false) {
 function report(data, demo) {
   $("report").hidden = demo;
   if (demo) return;
+  const assumed = data.assumed_stock_count;
+  $("r-stock").hidden = !assumed;
+  $("r-stock-count").textContent = assumed === data.products ? "any of your products" : `${assumed} of your ${data.products} products`;
   const used = (columns) => Object.entries(columns).map(([field, header]) => `${field === "order" ? "order number" : field.replaceAll("_", " ")} from "${header}"`).join(", ");
   $("r-columns").textContent = `Sales file: ${used(data.columns)}.` +
     (Object.keys(data.stock_columns).length ? ` Stock file: ${used(data.stock_columns)}.` : "");
@@ -398,6 +415,7 @@ $("search").addEventListener("input", () => {
   render();
 });
 $("download").addEventListener("click", download);
+$("template").addEventListener("click", () => save("my-stock.csv", stockSheet(items)));
 $("more").addEventListener("click", () => {
   limit += 24;
   render();

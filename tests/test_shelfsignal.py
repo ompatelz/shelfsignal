@@ -401,6 +401,28 @@ def test_download_cells_cannot_run_as_formulas():
     ]  # fmt: skip
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_stock_sheet_reads_back_without_made_up_levels():
+    script = (PACKAGE / "static" / "app.js").read_text(encoding="utf-8")
+    source = "".join(
+        re.search(rf"^function {name}\(.*?^}}", script, re.S | re.M).group()
+        for name in ("csvCell", "stockSheet")
+    )
+    items = [
+        {"sku": "=A", "description": "Mug, blue", "stock_assumed": True, "on_hand": 9},
+        {"sku": "B", "description": "", "stock_assumed": False, "on_hand": 4, "lead_time_days": 7},
+    ]
+    out = subprocess.run(
+        ["node", "-e", f"{source}\nprocess.stdout.write(stockSheet({json.dumps(items)}))"],
+        capture_output=True,
+        check=True,
+    )
+    stock = load_stock_csv(out.stdout)
+    assert stock.to_dict("index") == {"B": {"on_hand": 4, "lead_time_days": 7}}
+    filled = load_stock_csv(out.stdout.replace(b'"Mug, blue",,', b'"Mug, blue",30,'))
+    assert filled.at["=A", "on_hand"] == 30
+
+
 def test_static_demo_is_recorded_from_the_app(tmp_path, client):
     script = Path(__file__).parents[1] / "scripts" / "build_demo.py"
     subprocess.run([sys.executable, str(script), str(tmp_path / "site")], check=True)

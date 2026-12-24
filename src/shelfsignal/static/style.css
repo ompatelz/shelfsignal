@@ -56,6 +56,9 @@ nav a:not(.btn) { color:var(--ink); text-decoration:none; } nav a:not(.btn):hove
 .report h2 { font-size:20px; margin:0 0 6px; }
 .report p { margin:0 0 6px; }
 .report ul { margin:0; padding-left:20px; }
+.todo { border:2px solid currentColor; border-radius:14px; padding:16px 18px; margin-bottom:22px; }
+.todo ol { margin:0; padding-left:20px; }
+.todo li { margin-top:6px; }
 .section-head { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:8px 32px; margin-bottom:22px; scroll-margin-top:20px; }
 .section-head p { margin:0; color:var(--muted); max-width:36em; }
 

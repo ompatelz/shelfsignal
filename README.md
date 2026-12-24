@@ -33,6 +33,8 @@ The live demo is a static site, rebuilt by GitHub Actions
 A file you upload there is processed by this repository's own import, LightGBM model and reorder
 code, run in your browser with [Pyodide](https://pyodide.org/): the page shows which columns it read
 and what it skipped, then the reorder list.
+A sales file has no stock levels, so until you add them the page says its stock is made up and
+offers a stock sheet of your products to fill in and upload.
 
 - The file is **not uploaded**: there is no server to receive it. The page's Content-Security-Policy,
   which the worker running Python inherits, allows connections only to the site itself and to the

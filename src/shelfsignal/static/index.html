@@ -42,6 +42,15 @@
         <p id="notice" class="notice" role="status">Loading the demo catalogue…</p>
 
         <div id="report" class="report" hidden>
+          <div id="r-stock" class="todo">
+            <h2>Next: add your real stock</h2>
+            <p>We have no stock level for <span id="r-stock-count">your products</span>, so we <strong>made up the stock</strong>. Their run-out dates, order quantities and money at risk are only examples until you add yours.</p>
+            <ol>
+              <li><button type="button" id="template" class="btn small">Download your stock sheet</button></li>
+              <li>Type what you have in the <code>on_hand</code> column and save it as CSV.</li>
+              <li><a href="#upload-panel">Drop it in the stock box</a> and build the list again.</li>
+            </ol>
+          </div>
           <h2>What was read from your file</h2>
           <p id="r-columns"></p>
           <ul id="r-problems" aria-label="Problems found"></ul>
