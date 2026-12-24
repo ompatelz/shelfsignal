@@ -100,11 +100,11 @@
       </div>
       <form id="upload">
         <label class="drop"><strong>Drop your sales CSV here</strong>
-          <span>or click to choose. A Shopify order export, or columns date, sku, quantity (price optional). Max 20 MB.</span>
-          <input type="file" name="sales" accept=".csv,text/csv" required></label>
+          <span>or click to choose. A Shopify order export, an Amazon order report, or columns date, sku, quantity (price optional). Max 20 MB.</span>
+          <input type="file" name="sales" accept=".csv,.tsv,.txt,text/csv,text/plain,text/tab-separated-values" required></label>
         <label class="drop"><strong>Drop a stock CSV, optional</strong>
-          <span>Columns: sku, on_hand; optional lead_time_days. Without it, stock is assumed.</span>
-          <input type="file" name="stock" accept=".csv,text/csv"></label>
+          <span>Columns: sku, on_hand; optional lead_time_days. WooCommerce and Amazon stock exports work too. Without it, stock is assumed.</span>
+          <input type="file" name="stock" accept=".csv,.tsv,.txt,text/csv,text/plain,text/tab-separated-values"></label>
         <div class="form-end">
           <label>Default lead time in days <input type="number" name="lead_days" value="14" min="1" max="49" required></label>
           <button class="btn">Build my reorder list</button>

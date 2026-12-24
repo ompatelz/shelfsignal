@@ -426,6 +426,8 @@ def test_static_demo_is_recorded_from_the_app(tmp_path, client):
     worker = (site / "static" / "worker.js").read_text(encoding="utf-8")
     pyodide = re.search(r'const PYODIDE = "(.*?)"', worker).group(1)
     assert pyodide in page
+    # the one package Pyodide does not verify by itself is fetched with its hash
+    assert "integrity: LIGHTGBM_HASH" in worker
     for module in (site / "py" / "shelfsignal").glob("*.py"):
         assert f'"{module.stem}"' in worker, module.name
     assert not re.search(r'(href|src)="/', page)  # it is served under /shelfsignal/
@@ -449,3 +451,93 @@ def test_na_is_a_product_but_not_a_number_and_future_dates_are_refused():
     assert sales["sku"].tolist() == ["NA", "None"] and sales["price"].tolist() == [0, 3]
     with pytest.raises(UploadError, match="Row 3 is dated 2090-01-05, in the future"):
         load_sales_csv(b"date,sku,qty\n2024-01-05,a,1\n2090-01-05,a,1\n")
+
+
+def table(header: str, *rows: tuple, sep: str = "\t") -> bytes:
+    return "\n".join([header.replace(",", sep), *(sep.join(map(str, r)) for r in rows)]).encode()
+
+
+def test_amazon_all_orders_report():
+    # header names from Amazon's "All Orders report" help page; rows are made up
+    head = (
+        "amazon-order-id,merchant-order-id,purchase-date,last-updated-date,order-status,"
+        "product-name,sku,asin,item-status,quantity,currency,item-price"
+    )
+    day = "2024-01-05T18:53:56+00:00"
+    sales = load_sales_csv(
+        table(
+            head,
+            ("1", "", day, day, "Shipped", '"Big" mug', "MUG", "B0", "Shipped", 3, "USD", "15.00"),
+            ("2", "", day, day, "Pending", '12" ruler', "RULE", "B1", "Unshipped", 2, "", ""),
+            ("3", "", day, day, "Cancelled", "Mug", "MUG", "B0", "Cancelled", 0, "USD", ""),
+            ("4", "", day, day, "Shipped", "Mug", "MUG", "B0", "Cancelled", 9, "USD", "45"),
+        )
+    )
+    assert sales["sku"].tolist() == ["MUG", "RULE"] and sales["quantity"].tolist() == [3, 2]
+    assert sales["price"].iloc[0] == 5 and np.isnan(sales["price"].iloc[1])  # per unit, not 15
+    assert sales["description"].tolist() == ['"Big" mug', '12" ruler']
+    assert sales.attrs["currency"] == "$"
+    assert "2 rows from cancelled" in sales.attrs["notes"][0]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "order-id,order-item-id,purchase-date,sku,product-name,quantity-purchased,quantity-shipped,"
+        "item-price",
+        "amazon-order-id,shipment-id,purchase-date,sku,product-name,carrier,quantity-shipped,"
+        "item-price",
+    ],
+)
+def test_amazon_order_and_shipment_reports(head):
+    sales = load_sales_csv(table(head, ("1", "x", "2024-01-05", "MUG", "Mug", 2, 2, "10")))
+    assert sales[["quantity", "price"]].values.tolist() == [[2, 5]]
+
+
+def test_advanced_order_export_for_woocommerce():
+    # default column labels of the plugin "Advanced Order Export For WooCommerce"
+    head = (
+        "Order Number,Order Status,Order Date,SKU,Item #,Item Name,Quantity (- Refund),Quantity,"
+        "Item Cost"
+    )
+    when = "2024-01-05 10:00"
+    sales = load_sales_csv(
+        table(
+            head,
+            (1, "Completed", when, "MUG", 1, "Mug", 2, 3, "6.50"),
+            (2, "Failed", when, "MUG", 1, "Mug", 5, 5, "6.50"),
+            (3, "Pending payment", when, "MUG", 1, "Mug", 5, 5, "6.50"),
+            sep=",",
+        )
+    )
+    assert sales[["sku", "quantity", "price"]].values.tolist() == [["MUG", 2, 6.5]]
+
+
+def test_woocommerce_orders_report_is_explained():
+    head = "Date,Order #,Status,Customer,Customer type,Product(s),Items sold,Coupon(s),Net Sales"
+    with pytest.raises(UploadError, match="one row per order"):
+        load_sales_csv((head + "\n2024-01-05,1,completed,x,new,2x Mug,2,,10\n").encode())
+
+
+@pytest.mark.parametrize(
+    ("csv", "expected"),
+    [
+        # WooCommerce product export: "In stock?" is a flag beside the real "Stock"
+        (
+            b"ID,Type,SKU,Name,In stock?,Stock\n1,simple,MUG,Mug,1,7\n2,variation,V,V,1,parent\n",
+            {"MUG": 7},
+        ),
+        # WooCommerce Analytics stock report
+        (b"Product / Variation,SKU,Status,Stock\nMug,MUG,In stock,7\n", {"MUG": 7}),
+        # Amazon Active Listings report (tab-delimited)
+        (b"item-name\tlisting-id\tseller-sku\tprice\tquantity\nMug\t9\tMUG\t5\t7\n", {"MUG": 7}),
+        # Amazon FBA Manage Inventory: fulfilled-by-Amazon plus merchant-fulfilled stock
+        (
+            b"sku\tproduct-name\tmfn-fulfillable-quantity\tafn-fulfillable-quantity\n"
+            b"MUG\tMug\t\t7\nTEE\tTee\t4\t\nOLD\tOld\t\t\n",
+            {"MUG": 7, "TEE": 4},
+        ),
+    ],
+)
+def test_woocommerce_and_amazon_stock_files(csv, expected):
+    assert load_stock_csv(csv)["on_hand"].to_dict() == expected

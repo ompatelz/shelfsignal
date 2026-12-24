@@ -37,6 +37,8 @@ and what it skipped, then the reorder list.
 - The file is **not uploaded**: there is no server to receive it. The page's Content-Security-Policy,
   which the worker running Python inherits, allows connections only to the site itself and to the
   pinned Pyodide release on jsdelivr.
+- Pyodide checks the hashes of the libraries it installs; the LightGBM wheel is installed separately,
+  so the page checks its hash itself. The Pyodide runtime is trusted as served by jsdelivr.
 - Python starts only when you ask for a list. The first run downloads about 33 MB.
 
 ## Quickstart
@@ -68,7 +70,7 @@ marked as such. Cells that a spreadsheet would run as formulas are prefixed with
 | Stock CSV | SKU or product name, stock on hand | lead time in days (1 to 49; blank uses the page's value) |
 
 Dates in the future are refused. `NA` or `None` is read as a product code, but as an empty value
-in other columns. Limits: 20 MB, 200,000 rows, 150 columns, 2,000 products, 5 years. A product needs at least 8 weeks
+in number and date columns. Limits: 20 MB, 200,000 rows, 150 columns, 2,000 products, 5 years. A product needs at least 8 weeks
 of history and a sale in the last 13 weeks.
 
 - **Headers.** Common names are recognised, ignoring case, spaces and punctuation: for example
@@ -76,17 +78,32 @@ of history and a sale in the last 13 weeks.
   or `Order Date`, `Product Code`, `Units Sold` and `Unit Price`. Other columns are not read. The full
   list is at the top of [`data.py`](src/shelfsignal/data.py). There is no manual column mapping: if
   a column is not found, the error lists what the file has, and you rename the header.
+- **WooCommerce.** WooCommerce's own exports have no file with one row per order line. Order files
+  from the plugin [Advanced Order Export](https://wordpress.org/plugins/woo-order-export-lite/) are
+  read with its default column labels (`Order Date`, `SKU`, `Item Name`, `Quantity (- Refund)`,
+  `Item Cost`). As a stock file, the product export (`SKU`, `Name`, `Stock`) and the Analytics stock
+  report work. The Analytics orders report is refused: it has no quantity per product.
+- **Amazon.** Sales: the All Orders, order and FBA fulfilled-shipments reports (`purchase-date`,
+  `sku`, `quantity`, `quantity-purchased` or `quantity-shipped`). Their `item-price` is read as the
+  total for the line and divided by the quantity. Stock: Active or All Listings (`seller-sku`,
+  `quantity`) and FBA Manage Inventory (fulfilled-by-Amazon plus merchant-fulfilled quantity).
+  Upload the `.txt` file as downloaded.
 - **Formats.** UTF-8, UTF-16 or Windows-1252; comma, semicolon or tab separated; dates such as
   `2024-03-31`, `31/03/2024`, `03/31/2024` or `31 Mar 2024` (one style per file; a numeric file
   where day and month cannot be told apart is refused); prices such as `£1,234.50` or `1.234,50`.
   Export Excel files as CSV.
-- **Left out, and reported on the page:** cancelled, refunded or voided orders; negative quantities
+- **Left out, and reported on the page:** cancelled, refunded, voided, failed or payment-pending orders; negative quantities
   (returns are not subtracted from sales); prices, if the file mixes currencies; stock rows that
   match no product. Partially refunded orders are counted in full.
 - Uploads are used only to answer the request and are never written to the registry or database.
   Temporary spooling of large files by the web server is deleted with the request.
 
-The tests use made-up files shaped like these exports, not exports from a real shop.
+The column names come from Shopify's export, the
+[WooCommerce](https://github.com/woocommerce/woocommerce) and
+[plugin](https://plugins.svn.wordpress.org/woo-order-export-lite/trunk/) source code, and Amazon's
+[report documentation](https://developer-docs.amazon.com/sp-api/docs/report-type-values-order).
+The tests use made-up files with those headers, not exports from a real shop. Renamed or translated
+columns will not be recognised.
 
 ## How it works
 

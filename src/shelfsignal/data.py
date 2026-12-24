@@ -19,15 +19,16 @@ MAX_SKU = 120  # product names stand in for missing SKUs
 # preference; two columns from the same set are ambiguous.
 SKU = [
     {"sku", "stockcode", "lineitemsku", "variantsku", "itemsku", "productsku", "productcode",
-     "itemcode"},
+     "itemcode", "sellersku"},
     {"productid", "itemid"},
 ]  # fmt: skip
 PRODUCT_NAMES = {
     "lineitemname", "productname", "itemname", "producttitle", "product", "item", "title",
+    "productvariation",
 }  # fmt: skip
 SALES_COLUMNS = {
     "date": [
-        {"date", "invoicedate", "orderdate", "saledate", "transactiondate"},
+        {"date", "invoicedate", "orderdate", "saledate", "transactiondate", "purchasedate"},
         {"createdat"},
         {"paidat"},
         {"datetime", "day"},
@@ -36,15 +37,19 @@ SALES_COLUMNS = {
     "product": [PRODUCT_NAMES, {"description"}, {"name"}],
     "description": [{"description"}, PRODUCT_NAMES, {"name"}],
     "quantity": [
+        {"quantityrefund"},  # "Quantity (- Refund)": Advanced Order Export for WooCommerce
         {"quantity", "qty", "lineitemquantity", "quantitysold", "unitssold", "units",
-         "netquantity"}
+         "netquantity", "quantitypurchased"},
+        {"quantityshipped"},  # Amazon fulfilled shipments
     ],
     "price": [
-        {"price", "unitprice", "lineitemprice", "itemprice", "sellingprice", "priceperunit"}
+        {"price", "unitprice", "lineitemprice", "itemprice", "sellingprice", "priceperunit",
+         "itemcost"}
     ],
     "order": [{"name"}],  # the order number, in Shopify exports only
     "cancelled": [{"cancelledat"}],
     "status": [{"financialstatus", "orderstatus"}],
+    "item_status": [{"itemstatus"}],  # Amazon
     "currency": [{"currency", "currencycode"}],
 }  # fmt: skip
 STOCK_COLUMNS = {
@@ -55,13 +60,16 @@ STOCK_COLUMNS = {
          "stocklevel", "instock"},
         {"available", "availablequantity"},
         {"quantity", "qty", "inventory", "variantinventoryqty"},
+        {"afnfulfillablequantity"},  # Amazon FBA Manage Inventory
     ],
+    "on_hand_mfn": [{"mfnfulfillablequantity"}],  # the same report's merchant-fulfilled pool
     "lead_time_days": [{"leadtimedays", "leadtime", "leaddays"}],
     "location": [{"location"}],
 }  # fmt: skip
 
 SYMBOLS = {"GBP": "£", "USD": "$", "EUR": "€", "INR": "₹", "JPY": "¥"}
 NO_VALUE = ["na", "n/a", "null", "none", "#n/a"]  # in number and date cells
+VOID = ["refunded", "voided", "cancelled", "canceled", "failed", "pending payment"]
 CURRENCY_TEXT = r"[A-Z]{3}|Rs\.?|kr|zł|[$£€¥₹₩]"
 
 
@@ -110,6 +118,15 @@ def _decode(raw: bytes) -> str:
     return text.lstrip("\r\n")
 
 
+def _name(header: str) -> str:
+    # "Item #" is not "Item", and WooCommerce's "In stock?" is a yes/no flag, not a stock level
+    return re.sub(r"[^a-z0-9]", "", header.lower().replace("#", "number").replace("?", "flag"))
+
+
+def _is_amazon(names: set[str]) -> bool:
+    return bool(names & {"amazonorderid", "quantitypurchased"})
+
+
 def _delimiter(text: str) -> str:
     header = text[: 1 << 16].splitlines()[0]
     return max(",;\t|", key=lambda d: len(next(csv.reader([header], delimiter=d), [])))
@@ -121,8 +138,13 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
     try:
         delimiter = _delimiter(text)
         # pandas needs about 1 KB per column, so a very wide row must be refused before parsing
-        records = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
-        header = next(records)
+        lines = io.StringIO(text, newline="")
+        header = next(csv.reader(lines, delimiter=delimiter))
+        names = [_name(h) for h in header]
+        # Amazon's tab-delimited reports do not quote: 12" or "Large" is part of the name
+        unquoted = delimiter == "\t" and _is_amazon(set(names))
+        quoting = csv.QUOTE_NONE if unquoted else csv.QUOTE_MINIMAL
+        records = csv.reader(lines, delimiter=delimiter, quoting=quoting)
         if len(header) > MAX_COLUMNS:
             raise UploadError(f"More than {MAX_COLUMNS} columns.")
         for number, record in enumerate(records, start=2):
@@ -135,7 +157,6 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
                     "Put quotes around values that contain the separator."
                 )
 
-        names = [re.sub(r"[^a-z0-9]", "", h.lower().replace("_", "")) for h in header]
         found = {}
         for canonical, tiers in columns.items():
             for tier in tiers:
@@ -153,6 +174,7 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
             table = pd.read_csv(
                 io.BytesIO(text.encode()),
                 sep=delimiter,
+                quoting=quoting,
                 dtype=str,
                 nrows=MAX_ROWS + 1,
                 usecols=used,
@@ -172,7 +194,7 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
         raise UploadError(f"More than {MAX_ROWS:,} rows. Export a shorter period.")
     table.attrs["header"] = ", ".join(h[:40] for h in header[:20])
     table.attrs["columns"] = {c: header[i][:40] for c, i in found.items()}
-    table.attrs["shopify"] = "lineitemquantity" in names
+    table.attrs["names"] = set(names)
     return table.dropna(how="all"), delimiter
 
 
@@ -281,15 +303,22 @@ def load_sales_csv(raw: bytes) -> pd.DataFrame:
     `attrs` carries notes for the user, the currency and whether the file had prices.
     """
     df, delimiter = _read_csv(raw, SALES_COLUMNS)
+    names = df.attrs.get("names", set())
+    if {"ordernumber", "products", "itemssold"} <= names:
+        raise UploadError(
+            "This looks like WooCommerce's Orders report, which has one row per order and no "
+            "quantity per product. Export one row per line item, with an order export plugin."
+        )
+    shopify, amazon = "lineitemquantity" in names, _is_amazon(names)
     _require(df, {"date": "Created at", "sku": "Lineitem sku", "quantity": "Lineitem quantity"})
     notes = []
     columns = df.attrs["columns"]
     # "order" and "description" are helpers: list them only when they are used
-    if not df.attrs["shopify"]:
+    if not shopify:
         columns.pop("order", None)
 
     # Shopify fills order-level fields only on the first line of a multi-item order
-    if "order" in df and df.attrs["shopify"]:
+    if "order" in df and shopify:
         for column in ("date", "cancelled", "status", "currency"):
             if column in df:
                 first = df.groupby("order")[column].transform("first")
@@ -297,9 +326,9 @@ def load_sales_csv(raw: bytes) -> pd.DataFrame:
     void = pd.Series(False, index=df.index)
     if "cancelled" in df:
         void |= df["cancelled"].fillna("").str.strip() != ""
-    if "status" in df:
-        status = df["status"].fillna("").str.strip().str.lower()
-        void |= status.isin(["refunded", "voided", "cancelled", "canceled"])
+    for column in ("status", "item_status"):
+        if column in df:
+            void |= df[column].fillna("").str.strip().str.lower().isin(VOID)
     if void.any():
         df = df[~void]
         notes.append(f"{_rows(int(void.sum()))} from cancelled or refunded orders ignored")
@@ -328,6 +357,8 @@ def load_sales_csv(raw: bytes) -> pd.DataFrame:
             codes = set(df["currency"].dropna().str.strip().str.upper()) - {""}
         codes = codes or set(cells.str.extract(r"([$£€¥₹])", expand=False).dropna())
         price = _numbers(cells.where(cells != "", "0"), "price", semicolon).clip(lower=0)
+        if amazon:  # item-price is the total for the line, and blank while an order is pending
+            price = (price / quantity.where(quantity > 0)).where(cells != "")
         if len(codes) > 1:
             priced, price = False, 0.0
             notes.append(
@@ -371,14 +402,24 @@ def load_stock_csv(raw: bytes) -> pd.DataFrame:
     _require(df, {"sku": "SKU", "on_hand": "On hand"})
     notes = []
     columns = df.attrs["columns"]
-    blank = df["on_hand"].fillna("").str.strip().str.lower().isin(["", "not stocked"])
+    # "parent": a WooCommerce variation whose stock is counted on its parent product
+    empty = df["on_hand"].fillna("").str.strip().str.lower().isin(["", "not stocked", "parent"])
+    blank = empty
+    if "on_hand_mfn" in df:
+        blank = empty & (df["on_hand_mfn"].fillna("").str.strip() == "")
     if blank.any():
         notes.append(f"{_rows(int(blank.sum()))} of the stock file had no level and were skipped")
         df = df[~blank]
         if df.empty:
             raise UploadError("The stock file has no stock levels.")
     semicolon = delimiter == ";"
-    on_hand = _numbers(df["on_hand"], "on_hand", semicolon)
+    on_hand = df["on_hand"]
+    if "on_hand_mfn" in df:
+        merchant = df["on_hand_mfn"].fillna("").str.strip()
+        merchant = _numbers(merchant.where(merchant != "", "0"), "on_hand", semicolon)
+        on_hand = _numbers(on_hand.fillna("0"), "on_hand", semicolon) + merchant
+    else:
+        on_hand = _numbers(on_hand, "on_hand", semicolon)
     if (on_hand < 0).any():
         notes.append(f"{_rows(int((on_hand < 0).sum()))} with negative stock counted as 0")
     out = pd.DataFrame({"sku": _skus(df), "on_hand": on_hand.clip(lower=0)})
