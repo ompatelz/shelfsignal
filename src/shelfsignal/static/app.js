@@ -230,6 +230,7 @@ function drawHero() {
     el(li, "em", "", item.days_left === 0 ? "out now" : `${item.days_left} days left`);
     el(li, "b", "", money(item.revenue_at_risk));
   }
+  if (!urgent.length) el($("hero-next"), "li", "", "Nothing is likely to run out before a new order could arrive.");
 }
 
 function render() {
