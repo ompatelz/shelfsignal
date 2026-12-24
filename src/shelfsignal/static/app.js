@@ -3,20 +3,80 @@ const $ = (id) => document.getElementById(id);
 const labels = { urgent: "Urgent", reorder: "Reorder", ok: "Covered" };
 let items = [];
 let currency = "";
+let selected = null;
 
 const fmt = (n, digits = 0) =>
   n.toLocaleString("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: digits });
 
-function cell(row, text, className, hint) {
+function cell(row, text, className, hint, hintClass) {
   const td = row.insertCell();
   td.textContent = text;
   if (className) td.className = className;
   if (hint) {
     const small = document.createElement("small");
     small.textContent = hint;
+    if (hintClass) small.className = hintClass;
     td.append(small);
   }
   return td;
+}
+
+function svg(parent, tag, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+function drawForecast(item) {
+  const chart = $("d-forecast");
+  chart.replaceChildren();
+  const top = Math.max(item.forecast[7][2], item.on_hand, 1) * 1.08;
+  const x = (week) => 40 + week * 38;
+  const y = (units) => 175 - (units / top) * 165;
+  for (const share of [0, 0.5, 1]) {
+    svg(chart, "line", { class: "grid", x1: 40, x2: 344, y1: y(top * share), y2: y(top * share) });
+    svg(chart, "text", { x: 35, y: y(top * share) + 4, "text-anchor": "end" }, fmt(top * share));
+  }
+  for (let week = 0; week <= 8; week += 2) {
+    svg(chart, "text", { x: x(week), y: 192, "text-anchor": "middle" }, week ? `wk ${week}` : "now");
+  }
+  const rows = [[0, 0, 0], ...item.forecast];
+  const points = (i) => rows.map((q, week) => `${x(week)},${y(q[i])}`);
+  svg(chart, "polygon", { class: "band", points: [...points(2), ...points(0).reverse()].join(" ") });
+  svg(chart, "polyline", { class: "mid", points: points(1).join(" ") });
+  svg(chart, "line", { class: "stock", x1: 40, x2: 344, y1: y(item.on_hand), y2: y(item.on_hand) });
+  const lead = x(Math.min(item.lead_time_days / 7, 8));
+  svg(chart, "line", { class: "lead", x1: lead, x2: lead, y1: 8, y2: 175 });
+  chart.setAttribute(
+    "aria-label",
+    `Cumulative demand in 8 weeks: likely ${fmt(item.forecast[7][1])}, low ${fmt(item.forecast[7][0])}, high ${fmt(item.forecast[7][2])}. Stock ${fmt(item.on_hand)}.`,
+  );
+}
+
+function drawHistory(item) {
+  const chart = $("d-history");
+  chart.replaceChildren();
+  const top = Math.max(...item.history, 1);
+  const width = 360 / item.history.length;
+  item.history.forEach((units, i) => {
+    const height = Math.max((units / top) * 56, 0.5);
+    svg(chart, "rect", { class: "hist", x: i * width + 1, y: 68 - height, width: width - 2, height });
+  });
+  svg(chart, "text", { x: 0, y: 10 }, `peak ${fmt(top)} units`);
+  chart.setAttribute("aria-label", `Weekly sales over the last ${item.history.length} weeks, peak ${fmt(top)}.`);
+}
+
+function select(item) {
+  selected = item;
+  $("d-name").textContent = item.description || item.sku;
+  $("d-sub").textContent = `SKU ${item.sku} · stock ${fmt(item.on_hand)}${item.stock_assumed ? " (ASSUMED, made up)" : ""} · lead time ${fmt(item.lead_time_days)} days`;
+  $("d-text").textContent =
+    `In ${item.window_weeks} weeks: likely ${fmt(item.demand_p50)} units, range ${fmt(item.demand_p10)} to ${fmt(item.demand_p90)}. ` +
+    (item.order_qty ? `Order ${fmt(item.order_qty)} to cover the high case.` : "Current stock covers the high case.");
+  drawForecast(item);
+  drawHistory(item);
 }
 
 function render() {
@@ -30,20 +90,28 @@ function render() {
   $("rows").replaceChildren();
   for (const i of shown) {
     const row = $("rows").insertRow();
-    row.className = i.status;
+    if (i === selected) row.className = "selected";
+    row.addEventListener("click", () => {
+      select(i);
+      for (const other of $("rows").rows) other.classList.toggle("selected", other === row);
+    });
     const badge = document.createElement("span");
     badge.className = `badge ${i.status}`;
     badge.textContent = labels[i.status];
     row.insertCell().append(badge);
-    cell(row, i.description || i.sku, "", i.description ? i.sku : "");
-    cell(row, fmt(i.on_hand), "n", i.stock_assumed ? "assumed" : "");
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "product";
+    name.textContent = i.description || i.sku;
+    const product = cell(row, "", "", i.description ? i.sku : "");
+    product.prepend(name);
+    cell(row, fmt(i.on_hand), "n", i.stock_assumed ? "assumed" : "", "assumed");
     cell(
       row,
       i.days_left === null ? "8+ weeks" : `${i.days_left} days`,
       "n",
       i.days_left_early === null ? "" : `could be ${i.days_left_early}`,
     );
-    cell(row, fmt(i.demand_p50), "n", `${fmt(i.demand_p10)} to ${fmt(i.demand_p90)} in ${i.window_weeks} wk`);
     cell(row, fmt(i.order_qty), "n");
     cell(row, currency + fmt(i.revenue_at_risk), "n");
   }
@@ -52,6 +120,8 @@ function render() {
 
 function show(data, source) {
   items = data.items;
+  $("t-products").textContent = fmt(data.products);
+  select(items[0]);
   $("t-urgent").textContent = fmt(data.urgent);
   $("t-reorder").textContent = fmt(data.reorder);
   $("t-risk").textContent = currency + fmt(data.revenue_at_risk);

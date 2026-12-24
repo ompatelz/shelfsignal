@@ -1,14 +1,25 @@
 # ShelfSignal
 
-[![CI](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml/badge.svg)](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml)
+**Turns a retailer's sales history into a reorder list: what will run out, when, and how much money is at stake.**
 
-A reorder list for online retailers: what will run out, when, and how much money is at stake.
+[![CI](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml/badge.svg)](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
+![Demo: reorder list, product forecast, CSV upload and measured results](docs/demo.gif)
+
+[Watch the demo as video (MP4)](docs/demo.mp4)
+
+| Backtest on 232,032 forecasts | ShelfSignal | 4-week moving average |
+|---|---|---|
+| Pinball loss (lower is better) | **0.173** | 0.209 |
+| Weighted error, WAPE | **49.2%** | 57.4% |
+| Actuals inside the P10 to P90 range (target 80%) | 78.7% | 80.2% |
 
 A single "you will sell 300" forecast hides the risk. ShelfSignal forecasts a low, likely and high
 value (P10, P50, P90) of each product's demand over the next 1 to 8 weeks, then turns that and your
 stock on hand into an order quantity.
 
-![Dashboard showing urgent and reorder products with estimated revenue at risk](docs/dashboard.png)
+![Dashboard with revenue at risk, reorder list and a product forecast](docs/screenshot.png)
 
 *The demo uses real sales data with **made-up stock levels** (the dataset has none), labelled as
 "assumed" in the interface.*
@@ -32,7 +43,7 @@ curl -F sales=@src/shelfsignal/static/example-sales.csv -F lead_days=14 \
 
 | File | Required columns | Optional |
 |---|---|---|
-| Sales CSV (max 5 MB, 200k rows, 2,000 products) | `date` (ISO 8601), `sku`, `quantity` | `price`, `description` |
+| Sales CSV (max 5 MB, 200k rows, 100 columns, 2,000 products) | `date` (ISO 8601), `sku`, `quantity` | `price`, `description` |
 | Stock CSV | `sku`, `on_hand` | `lead_time_days` (1 to 49) |
 
 A product needs at least 8 weeks of history and a sale in the last 13 weeks. Uploads are used only
@@ -44,6 +55,7 @@ to answer the request and are never written to the registry or database.
 flowchart LR
   raw[UCI Online Retail II] -->|shelfsignal prepare| weekly[Weekly demand per product]
   weekly --> train[LightGBM quantile models]
+  weekly --> cal[Range calibration on earlier cut-offs] --> gate
   train --> gate{Beats the champion<br/>on a 12-week holdout?}
   gate -->|yes| champion[(Champion model)]
   gate -->|no| history[(Registry: SQLite + files)]
@@ -76,24 +88,36 @@ weeks (232,032 forecasts). Both baselines get P10/P90 ranges built from their ow
 they are compared on equal terms. Full numbers, per horizon and per fold:
 [`docs/backtest.json`](docs/backtest.json).
 
-| Method | Pinball loss | WAPE | Actuals inside P10 to P90 (target 80%) |
-|---|---|---|---|
-| **ShelfSignal** | **0.170** | **49.0%** | 69.0% |
-| 4-week moving average | 0.209 | 57.4% | 80.2% |
-| Last week repeated | 0.268 | 75.0% | 79.6% |
+| Method | Pinball loss | WAPE | Inside P10 to P90 (target 80%) | Below P10 / above P90 (target 10% each) |
+|---|---|---|---|---|
+| **ShelfSignal** | **0.173** | **49.2%** | 78.7% | 8.4% / 13.0% |
+| ShelfSignal before range calibration | 0.170 | 48.9% | 70.2% | 18.3% / 11.5% |
+| 4-week moving average | 0.209 | 57.4% | 80.2% | 9.2% / 10.6% |
+| Last week repeated | 0.268 | 75.0% | 79.6% | 9.6% / 10.8% |
 
 Pinball loss is the mean over P10, P50 and P90, divided by total units sold. Lower is better for
 pinball and WAPE.
 
 **Where it wins:** lower pinball loss and WAPE than both baselines in all 10 folds and at all 8
-horizons (pinball 19% below the moving average overall).
+horizons (pinball 17% below the moving average overall).
+
+**Range calibration (a trade-off).** The raw model's range held only 70% of actuals. P10 and P90
+are now shifted by the errors of models trained 8, 12 and 16 weeks before the cut-off, using only
+weeks that were already known (a conformal adjustment, per horizon).
+
+- The rule for adopting it was fixed beforehand: on the latest 7 folds, coverage must move towards
+  80% without worse pinball loss. On those folds coverage went from 71.0% to 77.4% and pinball loss
+  from 0.1673 to 0.1671.
+- On the first 3 folds, where the calibration models had less than a year of history, coverage went
+  from 68.5% to 81.4% but pinball loss got clearly worse (0.178 to 0.192). That is why the 10-fold
+  total above is 2% worse than without calibration.
+- A retrain now fits four sets of models instead of one.
 
 **Where it loses:**
-- **Its ranges are too narrow.** Only 69% of actuals fall inside an interval meant to hold 80%,
-  while the simple baselines are close to 80%. Most of the miss is at the low end: 19% of actuals
-  fall below P10 instead of 10% (and 12% above P90).
 - **Error is large in absolute terms.** A 49% WAPE means individual product forecasts are often far
   off, and one week ahead is the hardest (67%).
+- **The range is still not exact.** Actual demand exceeds P90 13% of the time instead of 10%, which
+  is the side that causes stockouts. The simple baselines' ranges are slightly closer to target.
 
 ## Retraining and operations
 
@@ -101,10 +125,11 @@ horizons (pinball 19% below the moving average overall).
 |---|---|
 | Manual | `uv run shelfsignal retrain`, or `POST /api/retrain` with `Authorization: Bearer $SHELFSIGNAL_ADMIN_TOKEN` (disabled when the token is unset) |
 | Scheduled | set `SHELFSIGNAL_RETRAIN_HOURS` (off by default) |
-| Drift | `uv run shelfsignal drift` or `POST /api/drift` |
+| Drift | `uv run shelfsignal drift`, or `POST /api/drift` with the same admin token |
 | Model and history | `GET /api/model` |
 
-The web process retrains on the bundled 300-product sample. See [`.env.example`](.env.example).
+The web process retrains on the bundled 300-product sample; one such retrain peaked at about
+180 MB of memory on a Windows laptop. See [`.env.example`](.env.example).
 
 ## Reproduce the model
 
@@ -140,7 +165,10 @@ CI runs those, builds the Docker image and smoke-tests it under a 512 MB memory 
   those only, so a model that wins there may be worse on slower products.
 - On hosts with temporary disks, retrained models are lost on restart and the shipped one returns.
 - There is no user login. Do not upload confidential data to an instance you do not control.
-- Retraining has not been tested under a 512 MB memory limit.
+- Retraining has not been tested inside a 512 MB container.
+- The range calibration depends on the season: errors measured in one season may not fit the next.
+- Data preparation removes a sale if it is later cancelled, even if the cancellation came after a
+  backtest origin, so the backtest's history is slightly cleaner than it would have been live.
 
 ## Data and licence
 

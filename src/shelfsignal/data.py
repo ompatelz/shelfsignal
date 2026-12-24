@@ -1,5 +1,6 @@
 """Sales data: CSV validation, UCI Online Retail II preparation, weekly aggregation."""
 
+import csv
 import io
 from dataclasses import dataclass
 
@@ -8,6 +9,7 @@ import pandas as pd
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 200_000
+MAX_COLUMNS = 100
 MAX_PRODUCTS = 2_000
 MAX_SPAN_DAYS = 5 * 366
 
@@ -40,8 +42,16 @@ def _read_csv(raw: bytes, required: set[str]) -> pd.DataFrame:
     if len(raw) > MAX_UPLOAD_BYTES:
         raise UploadError(f"File is larger than {MAX_UPLOAD_BYTES // 1024 // 1024} MB.")
     try:
-        df = pd.read_csv(io.BytesIO(raw), dtype=str, nrows=MAX_ROWS + 1, encoding="utf-8-sig")
-    except (ValueError, UnicodeDecodeError) as exc:  # pandas parser errors are ValueErrors
+        # pandas needs about 1 KB per column, so a very wide row must be refused before parsing
+        text = io.TextIOWrapper(io.BytesIO(raw), "utf-8-sig", errors="replace", newline="")
+        if any(len(record) > MAX_COLUMNS for record in csv.reader(text)):
+            raise UploadError(f"More than {MAX_COLUMNS} columns.")
+        df = pd.read_csv(
+            io.BytesIO(raw), dtype=str, nrows=MAX_ROWS + 1, encoding="utf-8-sig", index_col=False
+        )
+    except UploadError:
+        raise
+    except (ValueError, csv.Error) as exc:  # pandas parser and decode errors are ValueErrors
         raise UploadError("Could not read this as a UTF-8 CSV file.") from exc
     if len(df) > MAX_ROWS:
         raise UploadError(f"More than {MAX_ROWS:,} rows.")

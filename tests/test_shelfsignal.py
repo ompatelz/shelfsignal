@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -45,6 +48,8 @@ def synthetic(products=40, weeks=60, seed=0) -> Weekly:
         (b"date,sku,quantity,qty\n2024-01-01,a,1,1\n", "same thing"),
         (b"\xff\xfe\x00garbage", "UTF-8 CSV"),
         (b"x" * (MAX_UPLOAD_BYTES + 1), "larger than"),
+        (b"," * 200_000 + b"\n1\n", "columns"),
+        (b"date,sku,quantity\n2024-01-01,a,1" + b"," * 200_000 + b"\n", "columns"),
     ],
 )
 def test_bad_uploads_are_rejected(csv, message):
@@ -108,6 +113,25 @@ def test_forecast_quantiles_are_ordered_and_cumulative():
     assert quantiles.shape == (len(rows), 8, 3)
     assert (np.diff(quantiles, axis=2) >= 0).all()
     assert (np.diff(quantiles, axis=1) >= 0).all()
+
+
+def test_interval_calibration():
+    # actuals sit one unit of level below P10 and two above P90, so the offsets are -1 and +2
+    y = np.array([1.0, 12.0] * 50)
+    q = np.tile([2.0, 5.0, 10.0], (100, 1))
+    offsets = model.interval_offsets([(y, np.ones(100), np.ones(100), q)])
+    assert offsets[0] == pytest.approx([-1.0, 2.0])
+    assert offsets[1] == [0.0, 0.0] and model.interval_offsets([]) == [[0.0, 0.0]] * 8
+
+
+def test_calibration_never_sees_the_future():
+    data = synthetic()
+    woy = registry.week_of_year(data)
+    changed = data.qty.copy()
+    changed[:, 50:] = 10_000
+    assert model.calibrate(data.qty, woy, 49, rounds=5) == model.calibrate(
+        changed, woy, 49, rounds=5
+    )
 
 
 def test_score_known_values():
@@ -194,9 +218,33 @@ def test_upload_errors(client):
     assert chunked.status_code == 411
 
 
-def test_retrain_requires_token(client, monkeypatch):
+def test_admin_endpoints_require_token(client, monkeypatch):
     assert client.post("/api/retrain").status_code == 403
+    assert client.post("/api/drift").status_code == 403
     monkeypatch.setenv("SHELFSIGNAL_ADMIN_TOKEN", "test-token")
     assert client.post("/api/retrain").status_code == 401
     wrong = client.post("/api/retrain", headers={"Authorization": "Bearer nope"})
     assert wrong.status_code == 401
+    assert client.post("/api/drift").status_code == 401
+    assert client.post("/api/drift", headers={"Authorization": "Bearer test-token"}).is_success
+
+
+def test_items_carry_history_and_cumulative_forecast(client):
+    item = client.get("/api/demo").json()["items"][0]
+    assert len(item["history"]) == 26 and len(item["forecast"]) == 8
+    assert item["forecast"][item["window_weeks"] - 1][1] == item["demand_p50"]
+
+
+def test_published_results_match_the_backtest():
+    root = Path(__file__).parents[1]
+    report = json.loads((root / "docs" / "backtest.json").read_text())
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    page = (PACKAGE / "static" / "index.html").read_text(encoding="utf-8")
+    for method in ("model", "moving_avg", "naive"):
+        s = report["overall"][method]
+        for text in (
+            f"{s['pinball']:.3f}",
+            f"{s['wape']:.1%}",
+            f"{s['coverage_10_90']:.1%}",
+        ):
+            assert text in readme and text in page, (method, text)

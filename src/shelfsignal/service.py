@@ -13,9 +13,11 @@ MAX_ITEMS = 500
 
 
 def reorder_list(
-    weekly: Weekly, boosters, lead_days: float, stock: pd.DataFrame | None = None
+    weekly: Weekly, champion, lead_days: float, stock: pd.DataFrame | None = None
 ) -> dict:
-    rows, quantiles = model.forecast(boosters, weekly.qty, week_of_year(weekly))
+    boosters, meta = champion
+    offsets = meta.get("calibration")
+    rows, quantiles = model.forecast(boosters, weekly.qty, week_of_year(weekly), offsets)
     if not len(rows):
         raise UploadError(
             f"No product has {model.MIN_HISTORY}+ weeks of history and a sale in the last 13 weeks."
@@ -38,6 +40,8 @@ def reorder_list(
                 "on_hand": on_hand,
                 "stock_assumed": not known,
                 "lead_time_days": days,
+                "history": weekly.qty[row, -26:].round(1).tolist(),
+                "forecast": quantiles[i].round(1).tolist(),  # cumulative P10, P50, P90, weeks 1-8
                 **inventory.plan(quantiles[i], on_hand, days, price),
             }
         )

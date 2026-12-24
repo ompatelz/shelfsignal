@@ -7,20 +7,61 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <h1>ShelfSignal</h1>
-    <p>What will run out, when, and how much money is at stake.</p>
+  <header class="bar">
+    <div class="wrap">
+      <span class="brand">ShelfSignal</span>
+      <span class="tagline">What will run out, when, and how much money is at stake</span>
+      <nav aria-label="Page"><a href="#list">Reorder list</a><a href="#upload-panel">Your data</a><a href="#results">Measured results</a></nav>
+    </div>
   </header>
-  <main>
+  <main class="wrap">
+    <h1 class="sr-only">Reorder dashboard</h1>
     <p id="notice" class="notice" role="status">Loading the demo catalogue…</p>
 
     <section class="tiles" aria-label="Summary">
-      <div class="tile urgent"><strong id="t-urgent">–</strong><span>urgent: likely to run out before a new order lands</span></div>
-      <div class="tile reorder"><strong id="t-reorder">–</strong><span>reorder now to stay covered</span></div>
-      <div class="tile"><strong id="t-risk">–</strong><span>estimated revenue at risk (lead time + 1 week)</span></div>
+      <div class="tile money"><span>Revenue at risk</span><strong id="t-risk">–</strong><small>estimated, over lead time + 1 week</small></div>
+      <div class="tile urgent"><span>Urgent</span><strong id="t-urgent">–</strong><small>likely to run out before a new order lands</small></div>
+      <div class="tile reorder"><span>Reorder now</span><strong id="t-reorder">–</strong><small>high demand would exceed stock</small></div>
+      <div class="tile"><span>Products forecast</span><strong id="t-products">–</strong><small>with 8+ weeks of history</small></div>
     </section>
 
-    <details class="panel">
+    <div id="list" class="board">
+      <section class="card">
+        <div class="card-head">
+          <h2>Reorder list</h2>
+          <label>Show <select id="filter">
+            <option value="">all products</option>
+            <option value="urgent">urgent</option>
+            <option value="reorder">reorder</option>
+            <option value="ok">covered</option>
+          </select></label>
+          <label>Search <input id="search" type="search" placeholder="SKU or name"></label>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr>
+              <th>Status</th><th>Product</th><th class="n">On hand</th><th class="n">Runs out in</th>
+              <th class="n">Order qty</th><th class="n">At risk</th>
+            </tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="count" class="muted foot"></p>
+      </section>
+
+      <aside class="card detail" aria-live="polite" aria-label="Selected product forecast">
+        <h2 id="d-name">Select a product</h2>
+        <p id="d-sub" class="muted"></p>
+        <h3>Demand over the next 8 weeks <small>cumulative units</small></h3>
+        <svg id="d-forecast" viewBox="0 0 360 200" role="img"></svg>
+        <p class="legend"><span class="k band"></span>low to high (P10–P90)<span class="k mid"></span>likely<span class="k stock"></span>stock<span class="k lead"></span>lead time</p>
+        <p id="d-text"></p>
+        <h3>Weekly sales, last 26 weeks</h3>
+        <svg id="d-history" viewBox="0 0 360 70" role="img"></svg>
+      </aside>
+    </div>
+
+    <details id="upload-panel" class="card pad">
       <summary>Use your own sales data</summary>
       <form id="upload">
         <label>Sales CSV <small>columns: date, sku, quantity; optional price, description. Max 5 MB.
@@ -35,33 +76,26 @@
       </form>
     </details>
 
-    <div class="controls">
-      <label>Show <select id="filter">
-        <option value="">all products</option>
-        <option value="urgent">urgent</option>
-        <option value="reorder">reorder</option>
-        <option value="ok">covered</option>
-      </select></label>
-      <label>Search <input id="search" type="search" placeholder="SKU or name"></label>
-    </div>
-    <div class="scroll">
-      <table>
-        <thead><tr>
-          <th>Status</th><th>Product</th><th class="n">On hand</th><th class="n">Runs out in</th>
-          <th class="n">Demand in window<br><small>likely (low to high)</small></th>
-          <th class="n">Order qty</th><th class="n">At risk</th>
-        </tr></thead>
-        <tbody id="rows"></tbody>
+    <section id="results" class="card pad">
+      <h2>Measured results: how much to trust this</h2>
+      <p class="muted">Rolling-origin backtest on 4,699 products of the public dataset: 10 training cut-offs, 232,032 forecasts, each scored on weeks the model had not seen.</p>
+      <table class="results">
+        <thead><tr><th>Method</th><th class="n">Pinball loss</th><th class="n">WAPE</th><th class="n">Inside low–high range (target 80%)</th></tr></thead>
+        <tbody>
+          <tr class="ours"><th scope="row">ShelfSignal</th><td class="n">0.173</td><td class="n">49.2%</td><td class="n">78.7%</td></tr>
+          <tr><th scope="row">ShelfSignal before range calibration</th><td class="n">0.170</td><td class="n">48.9%</td><td class="n">70.2%</td></tr>
+          <tr><th scope="row">4-week moving average</th><td class="n">0.209</td><td class="n">57.4%</td><td class="n">80.2%</td></tr>
+          <tr><th scope="row">Last week repeated</th><td class="n">0.268</td><td class="n">75.0%</td><td class="n">79.6%</td></tr>
+        </tbody>
       </table>
-    </div>
-    <p id="count" class="muted"></p>
-
-    <section class="panel">
-      <h2>How much to trust this</h2>
+      <div class="verdict">
+        <div class="win"><h3>Where it wins</h3><p>Lower error than both simple methods: pinball loss 17% below the moving average (lower is better), with a range that holds 78.7% of actuals against an 80% target.</p></div>
+        <div class="lose"><h3>Where it loses</h3><p>A 49% error rate means single products are often far off. Calibrating the range brought it close to 80%, but made pinball loss 2% worse overall, mostly in the two earliest test periods.</p></div>
+      </div>
       <p id="model" class="muted">Loading model details…</p>
     </section>
   </main>
-  <footer>
+  <footer class="wrap">
     Demo data: <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">Online Retail II</a>,
     Daqing Chen, UCI Machine Learning Repository,
     <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, aggregated to weekly totals.

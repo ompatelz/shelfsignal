@@ -125,7 +125,8 @@ class Registry:
             raise ValueError("Need at least 28 weeks of history to retrain.")
         origins = range(train_end, qty.shape[1] - model.MAX_H)
         boosters, errors = model.train(qty, woy, train_end, rounds)
-        scores = model.evaluate(boosters, errors, qty, woy, origins)
+        offsets = model.calibrate(qty, woy, train_end, rounds)
+        scores = model.evaluate(boosters, errors, qty, woy, origins, offsets)
         created = datetime.now(UTC)
         meta = {
             "version": created.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:6],
@@ -134,6 +135,7 @@ class Registry:
             "data_end": str(weekly.weeks[-1].date()),
             "products": len(weekly.skus),
             "holdout": scores,
+            "calibration": offsets,
         }
         candidate = scores["model"]["pinball"]
         champion = self.champion()
@@ -143,7 +145,10 @@ class Registry:
             reason = f"first model: pinball {candidate:.4f} vs moving average {bar:.4f}"
         else:
             # if the champion was trained on some of these weeks, that only favours the champion
-            current = model.evaluate(champion[0], errors, qty, woy, origins)["model"]["pinball"]
+            boosters_now, meta_now = champion
+            current = model.evaluate(
+                boosters_now, errors, qty, woy, origins, meta_now.get("calibration")
+            )["model"]["pinball"]
             promoted = candidate < current * (1 - MIN_IMPROVEMENT)
             reason = f"pinball {candidate:.4f} vs champion {current:.4f} on the same holdout"
         save_model(self.home / meta["version"], boosters, meta)
@@ -161,7 +166,9 @@ class Registry:
         qty = weekly.qty
         origin = qty.shape[1] - 1 - model.MAX_H
         data = model.dataset(qty, week_of_year(weekly), [origin])
-        quantiles = model.predict_units(boosters, data["X"], data["h"], data["scale"])
+        quantiles = model.predict_units(
+            boosters, data["X"], data["h"], data["scale"], meta.get("calibration")
+        )
         coverage = model.score(data["y"], quantiles, quantiles[:, 1])["coverage_10_90"]
         # reference: the data as it looked when the champion was trained
         split = int((weekly.weeks <= meta["train_end"]).sum())

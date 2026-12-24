@@ -13,6 +13,7 @@ QUANTILES = (0.1, 0.5, 0.9)
 HORIZONS = range(1, 9)
 MAX_H = max(HORIZONS)
 MIN_HISTORY = 8
+CALIBRATION_LAGS = (8, 12, 16)  # weeks before the cut-off; all 8 target weeks are observed by then
 FEATURES = [
     "h", "log_scale", "last1", "mean4", "mean13", "mean26", "std13", "active13", "age",
     "week_of_year", "last_year", "market4", "market_last_year",
@@ -141,13 +142,57 @@ def train(qty, week_of_year, train_end: int, rounds: int = 300, max_rows: int = 
     return boosters, errors
 
 
-def predict_units(boosters, X, h, scale) -> np.ndarray:
-    """Quantiles of h-week demand in units, shape (rows, 3), non-crossing and non-negative."""
+def predict_units(boosters, X, h, scale, offsets=None) -> np.ndarray:
+    """Quantiles of h-week demand in units, shape (rows, 3), non-crossing and non-negative.
+
+    offsets, from `interval_offsets`, shifts P10 and P90. The three are re-sorted afterwards, so
+    P50 changes only if a shifted bound crosses it.
+    """
     ratios = np.column_stack([b.predict(X) for b in boosters])
-    return np.sort(np.maximum(ratios, 0), axis=1) * (np.asarray(h) * scale)[:, None]
+    ratios = np.sort(np.maximum(ratios, 0), axis=1)
+    if offsets is not None:
+        ratios[:, [0, 2]] += np.asarray(offsets)[np.asarray(h).astype(int) - 1]
+        ratios = np.sort(np.maximum(ratios, 0), axis=1)
+    return ratios * (np.asarray(h) * scale)[:, None]
 
 
-def forecast(boosters, qty, week_of_year):
+def interval_offsets(past: list) -> list:
+    """Conformal correction of the range, from out-of-sample forecasts whose actuals are known.
+
+    past holds (actual, horizon, h * scale, uncalibrated quantiles) per earlier origin. For each
+    horizon: the 10% and 90% points of the errors of P10 and P90, in units of h * scale.
+    """
+    if not past:
+        return [[0.0, 0.0]] * MAX_H
+    y, h, level, q = (np.concatenate(part) for part in zip(*past, strict=True))
+    errors = (y[:, None] - q) / level[:, None]
+    return [
+        [float(np.quantile(errors[h == k, i], QUANTILES[i])) for i in (0, 2)]
+        if (h == k).any()
+        else [0.0, 0.0]
+        for k in HORIZONS
+    ]
+
+
+def out_of_sample(boosters, qty, week_of_year, origin: int) -> tuple:
+    data = dataset(qty, week_of_year, [origin])
+    level = data["h"] * data["scale"]
+    return data["y"], data["h"], level, predict_units(boosters, data["X"], data["h"], data["scale"])
+
+
+def calibrate(qty, week_of_year, train_end: int, rounds: int = 300) -> list:
+    """Offsets for a model trained up to train_end, using only weeks <= train_end."""
+    seen = qty[:, : train_end + 1]
+    past = []
+    for lag in CALIBRATION_LAGS:
+        origin = train_end - lag
+        if origin >= 2 * MIN_HISTORY:
+            boosters, _ = train(seen, week_of_year, origin, rounds)
+            past.append(out_of_sample(boosters, seen, week_of_year, origin))
+    return interval_offsets(past)
+
+
+def forecast(boosters, qty, week_of_year, offsets=None):
     """Forecast from the latest week. Returns (row indices, array[rows, 8 horizons, 3])."""
     t = qty.shape[1] - 1
     rows = np.flatnonzero(eligible(qty, t))
@@ -156,7 +201,7 @@ def forecast(boosters, qty, week_of_year):
         if not len(rows):
             break
         _, X, scale, _ = features(qty, week_of_year, t, h)
-        out[:, i] = predict_units(boosters, X, np.full(len(rows), h), scale)
+        out[:, i] = predict_units(boosters, X, np.full(len(rows), h), scale, offsets)
     # cumulative demand cannot shrink as the window grows
     return rows, np.maximum.accumulate(out, axis=1)
 
@@ -179,11 +224,11 @@ def score(y: np.ndarray, quantiles: np.ndarray, point: np.ndarray) -> dict:
     }
 
 
-def predictions(boosters, errors, qty, week_of_year, origins):
+def predictions(boosters, errors, qty, week_of_year, origins, offsets=None):
     """Actuals and every method's quantiles and point forecast at the given origins."""
     data = dataset(qty, week_of_year, origins)
     level = data["h"] * data["scale"]
-    model = predict_units(boosters, data["X"], data["h"], data["scale"])
+    model = predict_units(boosters, data["X"], data["h"], data["scale"], offsets)
     methods = {"model": (model, model[:, 1])}
     for name, table in errors.items():
         offsets = table[data["h"].astype(int) - 1] * level[:, None]
@@ -191,21 +236,35 @@ def predictions(boosters, errors, qty, week_of_year, origins):
     return data["y"], data["h"], methods
 
 
-def evaluate(boosters, errors, qty, week_of_year, origins) -> dict:
-    y, _, methods = predictions(boosters, errors, qty, week_of_year, origins)
+def evaluate(boosters, errors, qty, week_of_year, origins, offsets=None) -> dict:
+    y, _, methods = predictions(boosters, errors, qty, week_of_year, origins, offsets)
     return {name: score(y, q, p) for name, (q, p) in methods.items()}
 
 
 def backtest(qty, week_of_year, folds: int = 10, step: int = 4, rounds: int = 300, log=print):
-    """Rolling origin: retrain at each origin on the past only, score the following 8 weeks."""
+    """Rolling origin: retrain at each origin on the past only, score the following 8 weeks.
+
+    The range of each fold is calibrated on the models of earlier origins (CALIBRATION_LAGS, which
+    are multiples of step), exactly as `calibrate` does for the shipped model.
+    """
     last = qty.shape[1] - 1 - MAX_H
-    origins = [o for o in range(last - step * (folds - 1), last + 1, step) if o >= 2 * MIN_HISTORY]
-    if not origins:
-        raise ValueError("Not enough history to backtest.")
-    pooled, per_fold = [], []
-    for origin in origins:
+    first = last - step * (folds - 1)
+    earliest = first - max(CALIBRATION_LAGS)
+    pooled, per_fold, past = [], [], {}
+    for origin in range(earliest, last + 1, step):
+        if origin < 2 * MIN_HISTORY:
+            continue
         boosters, errors = train(qty, week_of_year, origin, rounds)
-        y, h, methods = predictions(boosters, errors, qty, week_of_year, [origin])
+        past[origin] = out_of_sample(boosters, qty, week_of_year, origin)
+        if origin < first:
+            log(f"origin {origin}: calibration only")
+            continue
+        offsets = interval_offsets(
+            [past[o] for lag in CALIBRATION_LAGS if (o := origin - lag) in past]
+        )
+        y, h, methods = predictions(boosters, errors, qty, week_of_year, [origin], offsets)
+        raw = past[origin][3]
+        methods["model_uncalibrated"] = (raw, raw[:, 1])
         pooled.append((y, h, methods))
         fold = {name: score(y, q, p) for name, (q, p) in methods.items()}
         per_fold.append({"origin_index": origin, "methods": fold})
@@ -213,6 +272,8 @@ def backtest(qty, week_of_year, folds: int = 10, step: int = 4, rounds: int = 30
             f"origin {origin}: "
             + "  ".join(f"{n} pinball={s['pinball']:.3f}" for n, s in fold.items())
         )
+    if not pooled:
+        raise ValueError("Not enough history to backtest.")
     y = np.concatenate([p[0] for p in pooled])
     h = np.concatenate([p[1] for p in pooled])
     overall, by_horizon = {}, {}

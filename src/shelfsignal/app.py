@@ -59,6 +59,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         finally:
             training.release()
 
+    def require_admin(authorization: str) -> None:
+        token = os.getenv("SHELFSIGNAL_ADMIN_TOKEN", "")
+        if not token:
+            raise HTTPException(403, "Admin actions over HTTP are disabled.")
+        if not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "Invalid token.")
+
     @asynccontextmanager
     async def lifespan(_app):
         hours = float(os.getenv("SHELFSIGNAL_RETRAIN_HOURS", "0") or 0)
@@ -109,9 +116,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/demo")
     def demo(lead_days: float = Query(14, ge=1, le=49)):
-        boosters, _ = current()
+        champion_model = current()
         with computing:
-            return reorder_list(demo_data(), boosters, lead_days)
+            return reorder_list(demo_data(), champion_model, lead_days)
 
     @app.post("/api/forecast")
     def forecast(
@@ -119,13 +126,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         stock: UploadFile | None = File(None),
         lead_days: float = Form(14, ge=1, le=49),
     ):
-        boosters, _ = current()
+        champion_model = current()
         with computing:
             weekly = to_weekly(load_sales_csv(sales.file.read(MAX_UPLOAD_BYTES + 1)))
             levels = None
             if stock is not None and stock.filename:
                 levels = load_stock_csv(stock.file.read(MAX_UPLOAD_BYTES + 1))
-            return reorder_list(weekly, boosters, lead_days, levels)
+            return reorder_list(weekly, champion_model, lead_days, levels)
 
     @app.get("/api/model")
     def model_info():
@@ -137,18 +144,15 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         }
 
     @app.post("/api/drift")
-    def drift():
+    def drift(authorization: str = Header("")):
+        require_admin(authorization)
         current()
         with computing:
             return registry.check_drift(demo_data())
 
     @app.post("/api/retrain")
     def retrain(authorization: str = Header("")):
-        token = os.getenv("SHELFSIGNAL_ADMIN_TOKEN", "")
-        if not token:
-            raise HTTPException(403, "Retraining over HTTP is disabled.")
-        if not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
-            raise HTTPException(401, "Invalid token.")
+        require_admin(authorization)
         return retrain_once()
 
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
