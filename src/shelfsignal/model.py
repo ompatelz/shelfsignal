@@ -44,7 +44,7 @@ def features(qty: np.ndarray, week_of_year: np.ndarray, t: int, h: int):
     market = qty[:, : t + 1].sum(axis=0)
     last_year = np.full(len(rows), np.nan)
     market_last_year = np.nan
-    if t - 51 >= 0:  # the same h weeks one year earlier
+    if t - 51 > 0:  # the same h weeks one year earlier
         window = slice(t - 51, t - 51 + h)
         last_year = past[:, window].sum(axis=1) / (h * scale)
         market_last_year = market[window].mean() / (market[max(0, t - 77) : t - 51].mean() + 1)
@@ -89,7 +89,7 @@ def dataset(qty: np.ndarray, week_of_year: np.ndarray, origins):
     return {k: np.concatenate(v) for k, v in parts.items()}
 
 
-def train(qty, week_of_year, train_end: int, rounds: int = 300, max_rows: int = 800_000):
+def train(qty, week_of_year, train_end: int, rounds: int = 300, max_rows: int = 300_000):
     """Fit on weeks <= train_end only.
 
     Returns (boosters, baseline error quantiles). The baselines get the same chance as the model:

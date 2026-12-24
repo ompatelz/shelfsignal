@@ -120,7 +120,7 @@ def to_weekly(sales: pd.DataFrame) -> Weekly:
     if sales.empty:
         raise UploadError("No rows with a positive quantity.")
     day = sales["date"].dt.normalize()
-    week = day - pd.to_timedelta(day.dt.weekday, unit="D")
+    week = day - pd.to_timedelta(day.dt.day_of_week, unit="D")
     end = week.max()
     if day.max().weekday() < 4:
         keep = week < end

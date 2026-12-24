@@ -7,3 +7,4 @@ dist/
 .env
 var/
 data/raw/
+var_*.log
