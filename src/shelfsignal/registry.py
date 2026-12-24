@@ -8,19 +8,15 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-import lightgbm as lgb
 import numpy as np
 
 from . import model
-from .data import Weekly
+from .data import Weekly, week_of_year
+from .model import load_model
 
 SEED_MODEL = Path(__file__).parent / "assets" / "model"
 HOLDOUT_WEEKS = 12
 MIN_IMPROVEMENT = 0.005  # a candidate must cut pinball loss by 0.5% to replace the champion
-
-
-def week_of_year(weekly: Weekly) -> np.ndarray:
-    return weekly.weeks.isocalendar().week.to_numpy(dtype=float)
 
 
 def save_model(folder: Path, boosters, meta: dict) -> None:
@@ -29,15 +25,6 @@ def save_model(folder: Path, boosters, meta: dict) -> None:
         text = booster.model_to_string()
         (folder / f"q{int(quantile * 100)}.txt").write_text(text, encoding="utf-8", newline="\n")
     (folder / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-
-
-def load_model(folder: Path):
-    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-    boosters = [
-        lgb.Booster(model_str=(folder / f"q{int(q * 100)}.txt").read_text(encoding="utf-8"))
-        for q in model.QUANTILES
-    ]
-    return boosters, meta
 
 
 def psi(qty: np.ndarray, split: int, recent: int = model.MAX_H) -> float:

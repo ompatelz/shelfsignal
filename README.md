@@ -2,7 +2,7 @@
 
 **Upload your shop's sales and see what will run out, when, how much to reorder and how much money is at stake.**
 
-**[Open the live demo](https://ompatelz.github.io/shelfsignal/)** (nothing to install; real sales data, made-up stock levels)
+**[Open the live demo](https://ompatelz.github.io/shelfsignal/)** (nothing to install; try your own sales CSV in the browser, or browse the demo: real sales data, made-up stock levels)
 
 [![Reorder list with a mini forecast per product and one product's forecast chart](docs/screenshot.png)](https://ompatelz.github.io/shelfsignal/)
 
@@ -28,10 +28,16 @@ stock on hand into an order quantity.
 
 [Watch the demo as video (MP4)](docs/demo.mp4)
 
-The live demo is static: replies recorded from the app and model by
-[`scripts/build_demo.py`](scripts/build_demo.py), rebuilt by GitHub Actions. Search, filters,
-forecast charts and the CSV download work there; uploading your own files needs the app running
-on your computer.
+The live demo is a static site, rebuilt by GitHub Actions
+([`scripts/build_demo.py`](scripts/build_demo.py)). The demo catalogue is replies recorded from the app.
+A file you upload there is processed by this repository's own import, LightGBM model and reorder
+code, run in your browser with [Pyodide](https://pyodide.org/): the page shows which columns it read
+and what it skipped, then the reorder list.
+
+- The file is **not uploaded**: there is no server to receive it. The page's Content-Security-Policy,
+  which the worker running Python inherits, allows connections only to the site itself and to the
+  pinned Pyodide release on jsdelivr.
+- Python starts only when you ask for a list. The first run downloads about 33 MB.
 
 ## Quickstart
 
@@ -51,7 +57,8 @@ curl -F sales=@src/shelfsignal/static/example-sales.csv -F lead_days=14 \
 ```
 
 The page's **Download reorder list (CSV)** button saves every forecast product, with assumed stock
-marked as such. Cells that a spreadsheet would run as formulas are prefixed with `'`.
+marked as such. Cells that a spreadsheet would run as formulas are prefixed with `'`, and cells containing
+`;` or tabs are quoted so that they cannot split into new cells.
 
 ### Your files
 
@@ -60,7 +67,8 @@ marked as such. Cells that a spreadsheet would run as formulas are prefixed with
 | Sales CSV | date, SKU or product name, quantity | unit price, description |
 | Stock CSV | SKU or product name, stock on hand | lead time in days (1 to 49; blank uses the page's value) |
 
-Limits: 20 MB, 200,000 rows, 150 columns, 2,000 products, 5 years. A product needs at least 8 weeks
+Dates in the future are refused. `NA` or `None` is read as a product code, but as an empty value
+in other columns. Limits: 20 MB, 200,000 rows, 150 columns, 2,000 products, 5 years. A product needs at least 8 weeks
 of history and a sale in the last 13 weeks.
 
 - **Headers.** Common names are recognised, ignoring case, spaces and punctuation: for example

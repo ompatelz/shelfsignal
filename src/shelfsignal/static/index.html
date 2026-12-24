@@ -41,6 +41,12 @@
       <div class="wrap">
         <p id="notice" class="notice" role="status">Loading the demo catalogue…</p>
 
+        <div id="report" class="report" hidden>
+          <h2>What was read from your file</h2>
+          <p id="r-columns"></p>
+          <ul id="r-problems" aria-label="Problems found"></ul>
+        </div>
+
         <div class="section-head">
           <h2>What runs out, and when</h2>
           <p id="timeline-sub"></p>
@@ -102,7 +108,7 @@
         <div class="form-end">
           <label>Default lead time in days <input type="number" name="lead_days" value="14" min="1" max="49" required></label>
           <button class="btn">Build my reorder list</button>
-          <a href="static/example-sales.csv" download>Download an example file (made-up data)</a>
+          <a href="static/example-sales.csv" download="example-sales.csv">Download an example file (made-up data)</a>
           <p id="upload-status" role="status"></p>
         </div>
       </form>

@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from shelfsignal import inventory, model, registry
+from shelfsignal import browser, inventory, model, registry
 from shelfsignal.app import MAX_BODY, PACKAGE, create_app
 from shelfsignal.data import (
     MAX_UPLOAD_BYTES,
@@ -390,14 +390,14 @@ def test_security_headers_on_every_response(client):
 def test_download_cells_cannot_run_as_formulas():
     script = (PACKAGE / "static" / "app.js").read_text(encoding="utf-8")
     source = re.search(r"^function csvCell.*?^}", script, re.S | re.M).group()
-    values = ["=1+1", "+1", "-1", "@a", "\t=1", "plain", 'a,"b"', -5, "=a,b"]
+    values = ["=1+1", "+1", "-1", "@a", "\t=1", "plain", 'a,"b"', -5, "=a,b", "a;=1"]
     out = subprocess.run(
         ["node", "-e", f"{source}\nconsole.log(JSON.stringify({json.dumps(values)}.map(csvCell)))"],
         capture_output=True,
         check=True,
     )
     assert json.loads(out.stdout) == [
-        "'=1+1", "'+1", "'-1", "'@a", "'\t=1", "plain", '"a,""b"""', "-5", '"\'=a,b"',
+        "'=1+1", "'+1", "'-1", "'@a", '"\'\t=1"', "plain", '"a,""b"""', "-5", '"\'=a,b"', '"a;=1"',
     ]  # fmt: skip
 
 
@@ -413,5 +413,39 @@ def test_static_demo_is_recorded_from_the_app(tmp_path, client):
     assert recorded == real
     page = (site / "index.html").read_text(encoding="utf-8")
     assert "Content-Security-Policy" in page and "CC BY 4.0" in page and "data-static" in page
-    assert page.count(" disabled") >= 4
+    assert " disabled name=" not in page and "never <strong>" not in page
+    assert "never uploaded" in re.sub("<[^>]+>", "", page)
+    # the copied modules are enough to run an upload on their own, as they must in the browser
+    code = (
+        "import sys, pathlib; sys.path.insert(0, 'py'); from shelfsignal import browser\n"
+        "assert browser.__file__.startswith(str(pathlib.Path('py').resolve()))\n"
+        "assert 'items' in browser.forecast('model', "
+        "pathlib.Path('static/example-sales.csv').read_bytes(), None, 14)"
+    )
+    subprocess.run([sys.executable, "-c", code], cwd=site, check=True)
+    worker = (site / "static" / "worker.js").read_text(encoding="utf-8")
+    pyodide = re.search(r'const PYODIDE = "(.*?)"', worker).group(1)
+    assert pyodide in page
+    for module in (site / "py" / "shelfsignal").glob("*.py"):
+        assert f'"{module.stem}"' in worker, module.name
     assert not re.search(r'(href|src)="/', page)  # it is served under /shelfsignal/
+
+
+def test_browser_upload_gives_the_server_reply(client):
+    stock = b"SKU,Available\nMUG-01,0\n"
+    server = client.post(
+        "/api/forecast", files={"sales": ("s.csv", EXAMPLE), "stock": ("k.csv", stock)}
+    ).json()
+    local = json.loads(browser.forecast(str(PACKAGE / "assets" / "model"), EXAMPLE, stock, 14))
+    assert local == server
+    assert local["columns"] == {f: f for f in ("date", "sku", "quantity", "price", "description")}
+    assert local["stock_columns"] == {"sku": "SKU", "on_hand": "Available"}
+    refused = json.loads(browser.forecast(str(PACKAGE / "assets" / "model"), b"", None, 14))
+    assert refused == {"detail": "The file is empty."}
+
+
+def test_na_is_a_product_but_not_a_number_and_future_dates_are_refused():
+    sales = load_sales_csv(b"date,sku,qty,price\n2024-01-05,NA,1,N/A\n2024-01-06,None,2,3\n")
+    assert sales["sku"].tolist() == ["NA", "None"] and sales["price"].tolist() == [0, 3]
+    with pytest.raises(UploadError, match="Row 3 is dated 2090-01-05, in the future"):
+        load_sales_csv(b"date,sku,qty\n2024-01-05,a,1\n2090-01-05,a,1\n")

@@ -164,7 +164,8 @@ const byRisk = (a, b) => b.revenue_at_risk - a.revenue_at_risk;
 function csvCell(value) {
   let text = String(value ?? "");
   if (typeof value === "string" && /^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  // ; and tab separate columns in some spreadsheet locales, which would start a new cell mid-value
+  return /[",;\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function download() {
@@ -288,18 +289,72 @@ function show(data, source, demo = false) {
   $("t-stock").textContent = !assumed ? "your stock levels" : assumed === data.products ? "assumed stock" : "partly assumed stock";
   let note = `${source}. Forecast from sales up to ${data.as_of}.`;
   if (data.assumed_stock_count) {
-    note += ` Stock levels for ${data.assumed_stock_count} of ${data.products} products are ASSUMED (made up), so their run-out dates are illustrative. ${STATIC ? "Run it on your computer to use your own stock file." : "Upload a stock file to use real levels."}`;
+    note += ` Stock levels for ${data.assumed_stock_count} of ${data.products} products are ASSUMED (made up), so their run-out dates are illustrative. Upload a stock file to use real levels.`;
   }
   if (data.skipped_products) {
     note += ` ${data.skipped_products} products skipped (under 8 weeks of history or no recent sales).`;
   }
   if (data.notes.length) note += ` Check: ${data.notes.join("; ")}.`;
   $("notice").textContent = note;
+  report(data, demo);
   selected = items[0];
   drawHero();
   drawTimeline();
   render();
   select(items[0]);
+}
+
+// what the import code made of an uploaded file: columns it read and rows it could not use
+function report(data, demo) {
+  $("report").hidden = demo;
+  if (demo) return;
+  const used = (columns) => Object.entries(columns).map(([field, header]) => `${field === "order" ? "order number" : field.replaceAll("_", " ")} from "${header}"`).join(", ");
+  $("r-columns").textContent = `Sales file: ${used(data.columns)}.` +
+    (Object.keys(data.stock_columns).length ? ` Stock file: ${used(data.stock_columns)}.` : "");
+  const problems = [...data.notes];
+  if (data.skipped_products) problems.push(`${data.skipped_products} products not forecast (under 8 weeks of history or no sale in the last 13 weeks)`);
+  $("r-problems").replaceChildren();
+  for (const problem of problems) el($("r-problems"), "li", "", problem);
+  if (!problems.length) el($("r-problems"), "li", "", "No rows skipped or changed.");
+}
+
+// Static demo: the same Python import and model code, run by Pyodide in a worker. The worker is
+// started from a blob so that it inherits this page's Content-Security-Policy.
+let worker;
+async function inBrowser(form, say) {
+  const { sales, stock, lead_days } = form.elements;
+  const read = async (input) => {
+    const file = input.files[0];
+    if (!file) return null;
+    // refused here so that a huge file is never read into memory
+    if (file.size > 20 * 1024 * 1024) throw new Error("File is larger than 20 MB.");
+    return file.arrayBuffer();
+  };
+  const job = {
+    sales: await read(sales),
+    stock: await read(stock),
+    leadDays: Number(lead_days.value),
+    root: new URL(".", location.href).href,
+  };
+  if (!worker) {
+    const script = `importScripts(${JSON.stringify(`${job.root}static/worker.js`)});`;
+    worker = new Worker(URL.createObjectURL(new Blob([script], { type: "text/javascript" })));
+  }
+  return new Promise((resolve, reject) => {
+    const fail = (message) => {
+      worker.terminate(); // the next try starts again from a clean state
+      worker = undefined;
+      reject(new Error(message));
+    };
+    worker.onerror = () => fail("could not start Python in this browser.");
+    worker.onmessage = ({ data }) => {
+      if (data.progress) say(data.progress);
+      else if (data.crash) fail(data.crash);
+      else if (data.result.detail) reject(new Error(data.result.detail));
+      else resolve(data.result);
+    };
+    worker.postMessage(job);
+  });
 }
 
 async function request(url, options) {
@@ -395,7 +450,9 @@ $("upload").addEventListener("submit", async (event) => {
   button.disabled = true;
   say("Forecasting…");
   try {
-    const data = await request("api/forecast", { method: "POST", body: new FormData(event.target) });
+    const data = STATIC
+      ? await inBrowser(event.target, say)
+      : await request("api/forecast", { method: "POST", body: new FormData(event.target) });
     currency = "";
     show(data, "Your uploaded file");
     say("Done. Your list is shown above.");

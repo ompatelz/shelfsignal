@@ -61,6 +61,7 @@ STOCK_COLUMNS = {
 }  # fmt: skip
 
 SYMBOLS = {"GBP": "£", "USD": "$", "EUR": "€", "INR": "₹", "JPY": "¥"}
+NO_VALUE = ["na", "n/a", "null", "none", "#n/a"]  # in number and date cells
 CURRENCY_TEXT = r"[A-Z]{3}|Rs\.?|kr|zł|[$£€¥₹₩]"
 
 
@@ -80,6 +81,11 @@ class Weekly:
     currency: str = ""  # prefix for money, empty when the file does not say
     priced: bool = True
     notes: tuple[str, ...] = ()  # what was skipped or changed, for the user
+    columns: dict[str, str] | None = None  # field -> the file's header it was read from
+
+
+def week_of_year(weekly: Weekly) -> np.ndarray:
+    return weekly.weeks.isocalendar().week.to_numpy(dtype=float)
 
 
 def _decode(raw: bytes) -> str:
@@ -125,6 +131,7 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
             if len(record) > len(header) and any(record[len(header) :]):
                 raise UploadError(
                     f"Row {number} has more values than the header. "
+                    "The first row must be the column names. "
                     "Put quotes around values that contain the separator."
                 )
 
@@ -151,8 +158,12 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
                 usecols=used,
                 index_col=False,
                 skip_blank_lines=False,
+                keep_default_na=False,  # "NA" and "None" are real SKUs and product names
+                na_values=[""],
             )
             table = pd.DataFrame({c: table.iloc[:, used.index(i)] for c, i in found.items()})
+            for c in table.columns.difference(["sku", "product", "description"]):
+                table[c] = table[c].mask(table[c].str.strip().str.lower().isin(NO_VALUE))
     except UploadError:
         raise
     except (ValueError, csv.Error) as exc:  # pandas parser errors are ValueErrors
@@ -160,6 +171,7 @@ def _read_csv(raw: bytes, columns: dict) -> tuple[pd.DataFrame, str]:
     if len(table) > MAX_ROWS:
         raise UploadError(f"More than {MAX_ROWS:,} rows. Export a shorter period.")
     table.attrs["header"] = ", ".join(h[:40] for h in header[:20])
+    table.attrs["columns"] = {c: header[i][:40] for c, i in found.items()}
     table.attrs["shopify"] = "lineitemquantity" in names
     return table.dropna(how="all"), delimiter
 
@@ -271,6 +283,10 @@ def load_sales_csv(raw: bytes) -> pd.DataFrame:
     df, delimiter = _read_csv(raw, SALES_COLUMNS)
     _require(df, {"date": "Created at", "sku": "Lineitem sku", "quantity": "Lineitem quantity"})
     notes = []
+    columns = df.attrs["columns"]
+    # "order" and "description" are helpers: list them only when they are used
+    if not df.attrs["shopify"]:
+        columns.pop("order", None)
 
     # Shopify fills order-level fields only on the first line of a multi-item order
     if "order" in df and df.attrs["shopify"]:
@@ -291,6 +307,9 @@ def load_sales_csv(raw: bytes) -> pd.DataFrame:
             raise UploadError("Every order in the file is cancelled or refunded.")
 
     dates = _dates(df["date"])
+    if (dates.max() - pd.Timestamp.now()).days > 1:
+        day = dates.max().date()
+        raise UploadError(f"Row {_row(dates == dates.max())} is dated {day}, in the future.")
     if (dates.max() - dates.min()).days > MAX_SPAN_DAYS or dates.min().year < 1990:
         raise UploadError("Dates must be after 1990 and span at most 5 years.")
     semicolon = delimiter == ";"
@@ -336,7 +355,13 @@ def load_sales_csv(raw: bytes) -> pd.DataFrame:
     out.loc[out["description"] == out["sku"], "description"] = ""
     if out["sku"].nunique() > MAX_PRODUCTS:
         raise UploadError(f"More than {MAX_PRODUCTS:,} distinct products.")
-    out.attrs = {"notes": tuple(notes), "currency": currency, "priced": priced}
+    if not title:
+        columns.pop("description", None)
+    if columns.get("product") in (columns.get("sku"), columns.get("description")) or (
+        "sku" in df and df["sku"].fillna("").str.strip().ne("").all()
+    ):
+        columns.pop("product", None)
+    out.attrs = {"notes": tuple(notes), "currency": currency, "priced": priced, "columns": columns}
     return out
 
 
@@ -345,6 +370,7 @@ def load_stock_csv(raw: bytes) -> pd.DataFrame:
     df, delimiter = _read_csv(raw, STOCK_COLUMNS)
     _require(df, {"sku": "SKU", "on_hand": "On hand"})
     notes = []
+    columns = df.attrs["columns"]
     blank = df["on_hand"].fillna("").str.strip().str.lower().isin(["", "not stocked"])
     if blank.any():
         notes.append(f"{_rows(int(blank.sum()))} of the stock file had no level and were skipped")
@@ -367,7 +393,7 @@ def load_stock_csv(raw: bytes) -> pd.DataFrame:
         out = grouped[["on_hand"]].sum().join(grouped.last().drop(columns="on_hand"))
     else:
         out = out.drop_duplicates("sku", keep="last").set_index("sku")
-    out.attrs = {"notes": tuple(notes)}
+    out.attrs = {"notes": tuple(notes), "columns": columns}
     return out
 
 

@@ -6,8 +6,7 @@ import numpy as np
 import pandas as pd
 
 from . import inventory, model
-from .data import UploadError, Weekly
-from .registry import week_of_year
+from .data import UploadError, Weekly, week_of_year
 
 
 def reorder_list(
@@ -75,5 +74,7 @@ def reorder_list(
         "currency": weekly.currency,
         "priced": weekly.priced,
         "notes": notes,
+        "columns": weekly.columns or {},
+        "stock_columns": {} if stock is None else stock.attrs.get("columns", {}),
         "items": items,
     }

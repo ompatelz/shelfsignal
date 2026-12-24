@@ -6,6 +6,9 @@ The horizon is a feature, so cumulative quantiles are forecast directly: daily o
 quantiles cannot be added up.
 """
 
+import json
+from pathlib import Path
+
 import lightgbm as lgb
 import numpy as np
 
@@ -18,6 +21,15 @@ FEATURES = [
     "h", "log_scale", "last1", "mean4", "mean13", "mean26", "std13", "active13", "age",
     "week_of_year", "last_year", "market4", "market_last_year",
 ]  # fmt: skip
+
+
+def load_model(folder: Path):
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    boosters = [
+        lgb.Booster(model_str=(folder / f"q{int(q * 100)}.txt").read_text(encoding="utf-8"))
+        for q in QUANTILES
+    ]
+    return boosters, meta
 
 
 def eligible(qty: np.ndarray, t: int) -> np.ndarray:
