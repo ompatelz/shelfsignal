@@ -40,23 +40,22 @@ def load_model(folder: Path):
     return boosters, meta
 
 
-def reference_histogram(qty: np.ndarray, start: int, end: int) -> dict:
-    """Distribution of weekly demand in [start, end) for products active in that window."""
-    window = qty[:, start:end]
-    values = np.log1p(window[window.sum(axis=1) > 0]).ravel()
-    edges = np.unique(np.quantile(values, np.linspace(0, 1, 11))[1:-1])
-    share = np.bincount(np.searchsorted(edges, values, "right"), minlength=len(edges) + 1)
-    return {"edges": edges.tolist(), "share": (share / share.sum()).tolist()}
+def psi(qty: np.ndarray, split: int, recent: int = model.MAX_H) -> float:
+    """Population stability index of weekly demand: the 26 weeks before `split` vs the last 8.
 
+    Both windows come from the same data and the same products, so only time differs.
+    """
+    before = qty[:, max(0, split - 26) : split]
+    active = before.sum(axis=1) > 0
+    reference = np.log1p(before[active]).ravel()
+    values = np.log1p(qty[active, -recent:]).ravel()
+    edges = np.unique(np.quantile(reference, np.linspace(0, 1, 11))[1:-1])
 
-def psi(reference: dict, qty: np.ndarray) -> float:
-    """Population stability index of weekly demand against the stored reference."""
-    values = np.log1p(qty[qty.sum(axis=1) > 0]).ravel()
-    expected = np.clip(reference["share"], 1e-4, None)
-    counts = np.bincount(
-        np.searchsorted(reference["edges"], values, "right"), minlength=len(expected)
-    )
-    actual = np.clip(counts / max(counts.sum(), 1), 1e-4, None)
+    def share(x):
+        counts = np.bincount(np.searchsorted(edges, x, "right"), minlength=len(edges) + 1)
+        return np.clip(counts / max(counts.sum(), 1), 1e-4, None)
+
+    expected, actual = share(reference), share(values)
     return float(((actual - expected) * np.log(actual / expected)).sum())
 
 
@@ -135,7 +134,6 @@ class Registry:
             "data_end": str(weekly.weeks[-1].date()),
             "products": len(weekly.skus),
             "holdout": scores,
-            "reference": reference_histogram(qty, max(0, train_end - 25), train_end + 1),
         }
         candidate = scores["model"]["pinball"]
         champion = self.champion()
@@ -165,7 +163,9 @@ class Registry:
         data = model.dataset(qty, week_of_year(weekly), [origin])
         quantiles = model.predict_units(boosters, data["X"], data["h"], data["scale"])
         coverage = model.score(data["y"], quantiles, quantiles[:, 1])["coverage_10_90"]
-        shift = psi(meta["reference"], qty[:, -model.MAX_H :])
+        # reference: the data as it looked when the champion was trained
+        split = int((weekly.weeks <= meta["train_end"]).sum())
+        shift = psi(qty, min(split or len(weekly.weeks), qty.shape[1] - model.MAX_H))
         reasons = []
         if shift > 0.2:
             reasons.append(f"demand distribution shifted (PSI {shift:.2f} > 0.20)")

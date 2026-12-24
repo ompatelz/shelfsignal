@@ -131,7 +131,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def model_info():
         _, meta = current()
         return {
-            "champion": {k: v for k, v in meta.items() if k != "reference"},
+            "champion": meta,
             "history": registry.history(),
             "drift": registry.last_drift(),
         }
