@@ -35,8 +35,8 @@ curl -F sales=@src/shelfsignal/static/example-sales.csv -F lead_days=14 \
 | Sales CSV (max 5 MB, 200k rows, 2,000 products) | `date` (ISO 8601), `sku`, `quantity` | `price`, `description` |
 | Stock CSV | `sku`, `on_hand` | `lead_time_days` (1 to 49) |
 
-A product needs at least 8 weeks of history and a sale in the last 13 weeks. Uploads are processed
-in memory and never written to the registry or database.
+A product needs at least 8 weeks of history and a sale in the last 13 weeks. Uploads are used only
+to answer the request and are never written to the registry or database.
 
 ## How it works
 

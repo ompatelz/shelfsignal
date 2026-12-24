@@ -1,4 +1,4 @@
-"""HTTP API and static dashboard. Uploaded files are processed in memory and never stored."""
+"""HTTP API and static dashboard. Uploaded files are never kept after the request."""
 
 import asyncio
 import logging
