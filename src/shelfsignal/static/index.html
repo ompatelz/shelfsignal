@@ -29,7 +29,7 @@
           <a class="btn ghost" href="#upload-panel">Upload a sales CSV</a>
         </div>
       </div>
-      <div class="ticket" aria-label="Live demo summary">
+      <div class="ticket" role="group" aria-label="Summary">
         <p class="ticket-head">Estimated revenue at risk <span id="t-where">in the demo shop</span></p>
         <p class="money" id="t-risk">–</p>
         <p class="ticket-note">Expected unmet demand × price, over lead time + 1 week. <span id="t-sales">Real sales</span>, <strong id="t-stock">assumed stock</strong>.</p>
@@ -62,6 +62,7 @@
             <button type="button" data-status="reorder" aria-pressed="false">Reorder <b id="t-reorder">–</b></button>
             <button type="button" data-status="ok" aria-pressed="false">Covered <b id="t-ok">–</b></button>
           </div>
+          <button type="button" id="download" class="btn ghost small" disabled>Download reorder list (CSV)</button>
           <label class="search"><span class="sr-only">Search by SKU or name</span><input id="search" type="search" placeholder="Search SKU or name"></label>
         </div>
         <div class="board">
@@ -93,7 +94,7 @@
       </div>
       <form id="upload">
         <label class="drop"><strong>Drop your sales CSV here</strong>
-          <span>or click to choose. Columns: date, sku, quantity; optional price, description. Max 5 MB.</span>
+          <span>or click to choose. A Shopify order export, or columns date, sku, quantity (price optional). Max 20 MB.</span>
           <input type="file" name="sales" accept=".csv,text/csv" required></label>
         <label class="drop"><strong>Drop a stock CSV, optional</strong>
           <span>Columns: sku, on_hand; optional lead_time_days. Without it, stock is assumed.</span>

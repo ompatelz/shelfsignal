@@ -41,13 +41,35 @@ curl -F sales=@src/shelfsignal/static/example-sales.csv -F lead_days=14 \
   http://127.0.0.1:8000/api/forecast
 ```
 
-| File | Required columns | Optional |
-|---|---|---|
-| Sales CSV (max 5 MB, 200k rows, 100 columns, 2,000 products) | `date` (ISO 8601), `sku`, `quantity` | `price`, `description` |
-| Stock CSV | `sku`, `on_hand` | `lead_time_days` (1 to 49) |
+The page's **Download reorder list (CSV)** button saves every forecast product, with assumed stock
+marked as such. Cells that a spreadsheet would run as formulas are prefixed with `'`.
 
-A product needs at least 8 weeks of history and a sale in the last 13 weeks. Uploads are used only
-to answer the request and are never written to the registry or database.
+### Your files
+
+| File | Required | Optional |
+|---|---|---|
+| Sales CSV | date, SKU or product name, quantity | unit price, description |
+| Stock CSV | SKU or product name, stock on hand | lead time in days (1 to 49; blank uses the page's value) |
+
+Limits: 20 MB, 200,000 rows, 150 columns, 2,000 products, 5 years. A product needs at least 8 weeks
+of history and a sale in the last 13 weeks.
+
+- **Headers.** Common names are recognised, ignoring case, spaces and punctuation: for example
+  `Created at`, `Lineitem quantity`, `Lineitem sku` and `Lineitem price` from a Shopify order export,
+  or `Order Date`, `Product Code`, `Units Sold` and `Unit Price`. Other columns are not read. The full
+  list is at the top of [`data.py`](src/shelfsignal/data.py). There is no manual column mapping: if
+  a column is not found, the error lists what the file has, and you rename the header.
+- **Formats.** UTF-8, UTF-16 or Windows-1252; comma, semicolon or tab separated; dates such as
+  `2024-03-31`, `31/03/2024`, `03/31/2024` or `31 Mar 2024` (one style per file; a numeric file
+  where day and month cannot be told apart is refused); prices such as `£1,234.50` or `1.234,50`.
+  Export Excel files as CSV.
+- **Left out, and reported on the page:** cancelled, refunded or voided orders; negative quantities
+  (returns are not subtracted from sales); prices, if the file mixes currencies; stock rows that
+  match no product. Partially refunded orders are counted in full.
+- Uploads are used only to answer the request and are never written to the registry or database.
+  Temporary spooling of large files by the web server is deleted with the request.
+
+The tests use made-up files shaped like these exports, not exports from a real shop.
 
 ## How it works
 
@@ -165,6 +187,7 @@ CI runs those, builds the Docker image and smoke-tests it under a 512 MB memory 
   those only, so a model that wins there may be worse on slower products.
 - On hosts with temporary disks, retrained models are lost on restart and the shipped one returns.
 - There is no user login. Do not upload confidential data to an instance you do not control.
+  The app sends security headers but not HSTS; set that where HTTPS is terminated.
 - Retraining has not been tested inside a 512 MB container.
 - The range calibration depends on the season: errors measured in one season may not fit the next.
 - Data preparation removes a sale if it is later cancelled, even if the cancellation came after a

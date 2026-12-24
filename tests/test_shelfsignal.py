@@ -1,4 +1,7 @@
 import json
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from shelfsignal import inventory, model, registry
-from shelfsignal.app import PACKAGE, create_app
+from shelfsignal.app import MAX_BODY, PACKAGE, create_app
 from shelfsignal.data import (
     MAX_UPLOAD_BYTES,
     UploadError,
@@ -40,13 +43,20 @@ def synthetic(products=40, weeks=60, seed=0) -> Weekly:
     [
         (b"date,sku\n2024-01-01,a\n", "Missing column"),
         (b"date,sku,quantity\n", "no data rows"),
-        (b"date,sku,quantity\n01/02/2024,a,1\n", "ISO 8601"),
+        (b"date,sku,quantity\n01/02/2024,a,1\n", "day/month or month/day"),
         (b"date,sku,quantity\n2024-01-01,a,lots\n", "invalid number"),
         (b"date,sku,quantity\n2024-01-01,a,inf\n", "invalid number"),
         (b"date,sku,quantity\n2024-01-01,,1\n", "needs a 'sku'"),
         (b"date,sku,quantity\n1900-01-01,a,1\n2024-01-01,a,1\n", "span"),
         (b"date,sku,quantity,qty\n2024-01-01,a,1,1\n", "same thing"),
-        (b"\xff\xfe\x00garbage", "UTF-8 CSV"),
+        (b"\x00\x01garbage", "as a CSV"),
+        (b"", "file is empty"),
+        (b"PK\x03\x04rest", "Excel file"),
+        (b"date,sku,quantity\n2024-01-13,a,1,234\n", "more values than the header"),
+        (b"date,sku,quantity\n13/01/2024,a,1\n01/13/2024,a,1\n", "day/month or month/day"),
+        (b"date,sku,quantity\n2024-01-01,a,1\nTotal,,1\n", "row 3"),
+        (b"date,sku,quantity\n2024-02-30,a,1\n", "Could not read the date"),
+        (b'date,sku,quantity\n2024-01-01,a,"1,23,x"\n', "invalid number on row 2"),
         (b"x" * (MAX_UPLOAD_BYTES + 1), "larger than"),
         (b"," * 200_000 + b"\n1\n", "columns"),
         (b"date,sku,quantity\n2024-01-01,a,1" + b"," * 200_000 + b"\n", "columns"),
@@ -58,8 +68,6 @@ def test_bad_uploads_are_rejected(csv, message):
 
 
 def test_stock_file_validation():
-    with pytest.raises(UploadError, match="negative"):
-        load_stock_csv(b"sku,on_hand\na,-1\n")
     with pytest.raises(UploadError, match="between 1 and 49"):
         load_stock_csv(b"sku,on_hand,lead_time_days\na,1,400\n")
 
@@ -212,7 +220,7 @@ def test_upload_with_stock(client):
 def test_upload_errors(client):
     bad = client.post("/api/forecast", files={"sales": ("s.csv", b"nope\n1\n")})
     assert bad.status_code == 422 and "Missing column" in bad.json()["detail"]
-    huge = client.post("/api/forecast", files={"sales": ("s.csv", b"x" * (11 * 1024 * 1024))})
+    huge = client.post("/api/forecast", files={"sales": ("s.csv", b"x" * MAX_BODY)})
     assert huge.status_code == 413
     chunked = client.post("/api/forecast", content=iter([b"x"]))
     assert chunked.status_code == 411
@@ -248,3 +256,145 @@ def test_published_results_match_the_backtest():
             f"{s['coverage_10_90']:.1%}",
         ):
             assert text in readme and text in page, (method, text)
+
+
+def shopify_export(weeks=12, encoding="utf-8") -> bytes:
+    """A made-up order export: second line items leave the order-level fields blank."""
+    head = (
+        "Name,Email,Financial Status,Paid at,Currency,Created at,Lineitem quantity,"
+        "Lineitem name,Lineitem price,Lineitem sku,Cancelled at"
+    )
+    rows = [head]
+    for week in range(weeks):
+        day = (pd.Timestamp("2024-01-05") + pd.Timedelta(weeks=week)).strftime("%Y-%m-%d")
+        stamp = f"{day} 23:30:00 -0500"
+        rows += [
+            f"#{week}a,x@example.com,paid,{stamp},GBP,{stamp},3,Mug,6.50,MUG,",
+            f"#{week}a,x@example.com,,,,,2,Café candle – large,11.00,,",
+            f"#{week}b,x@example.com,refunded,{stamp},GBP,{stamp},500,Mug,6.50,MUG,",
+            f"#{week}c,x@example.com,paid,{stamp},GBP,{stamp},900,Mug,6.50,MUG,{stamp}",
+            f"#{week}c,x@example.com,,,,,900,Mug,6.50,MUG,",
+        ]
+    return "\n".join(rows).encode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+def test_shopify_order_export(encoding):
+    sales = load_sales_csv(shopify_export(encoding=encoding))
+    weekly = to_weekly(sales)
+    assert weekly.skus == ["Café candle – large", "MUG"]  # no SKU: the name stands in
+    assert weekly.qty.sum(axis=1).tolist() == [24, 36]  # refunded and cancelled orders left out
+    assert str(sales["date"].iloc[0])[:10] == "2024-01-05"  # not shifted to UTC
+    assert weekly.price.tolist() == [11.0, 6.5] and weekly.currency == "£"
+    assert weekly.description == ["", "Mug"]
+    assert "36 rows from cancelled or refunded orders" in weekly.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("dates", "expected"),
+    [
+        (["31/01/2024", "01/02/2024"], ["2024-01-31", "2024-02-01"]),
+        (["01/31/2024 14:05", "02/01/2024 9:00 PM"], ["2024-01-31", "2024-02-01"]),
+        (["31.01.24", "01.02.24"], ["2024-01-31", "2024-02-01"]),
+        (["31 Jan 2024", "1 Feb 2024"], ["2024-01-31", "2024-02-01"]),
+        (['"Jan 31, 2024"', '"Feb 1, 2024"'], ["2024-01-31", "2024-02-01"]),
+        (["2024-01-31T23:00:00Z", "2024-02-01"], ["2024-01-31", "2024-02-01"]),
+    ],
+)
+def test_date_formats(dates, expected):
+    csv = "date,sku,quantity\n" + "".join(f"{d},a,1\n" for d in dates)
+    assert load_sales_csv(csv.encode())["date"].dt.strftime("%Y-%m-%d").tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("price", "value", "currency"),
+    [
+        ('"£1,234.50"', 1234.5, "£"),
+        ("$5", 5.0, "$"),
+        ('"1.234,50 €"', 1234.5, "€"),
+        ('"4,5"', 4.5, ""),
+        ('"₹1,23,456"', 123456.0, "₹"),
+        ("USD 7.25", 7.25, ""),
+        ("", 0.0, ""),
+    ],
+)
+def test_price_formats(price, value, currency):
+    sales = load_sales_csv(f"date,sku,quantity,price\n2024-01-05,a,1,{price}\n".encode())
+    assert sales["price"].iloc[0] == value and sales.attrs["currency"] == currency
+
+
+def test_semicolon_file_with_decimal_commas_and_other_headers():
+    sales = load_sales_csv(
+        b"Order Date;Product Code;Units Sold;Unit Price\n13/01/2024;a;1.000;2,50\n"
+    )
+    assert sales[["quantity", "price"]].values.tolist() == [[1000, 2.5]]
+
+
+def test_a_name_column_is_not_an_order_number_outside_shopify():
+    with pytest.raises(UploadError, match="Row 3 has no date"):
+        load_sales_csv(b"date,name,qty\n2024-01-05,Mug,1\n,Mug,1\n")
+
+
+def test_returns_missing_prices_and_mixed_currencies_are_reported():
+    returned = load_sales_csv(b"date,sku,qty\n2024-01-05,a,5\n2024-01-06,a,-2\n")
+    assert "returns" in returned.attrs["notes"][0] and not returned.attrs["priced"]
+    mixed = load_sales_csv("date,sku,qty,price\n2024-01-05,a,1,£2\n2024-01-05,b,1,$2\n".encode())
+    assert not mixed.attrs["priced"] and "mixes currencies" in mixed.attrs["notes"][0]
+
+
+def test_stock_export_with_locations_blanks_and_oversold_items():
+    stock = load_stock_csv(
+        b"Handle,Title,SKU,Location,Available,On hand\n"
+        b"m,Mug,MUG,Shop,1,4\nm,Mug,MUG,Store room,1,6\n"
+        b"c,Candle,'-C,Shop,-3,-3\nt,Tote,TOTE,Shop,,not stocked\n"
+    )
+    assert stock["on_hand"].to_dict() == {"MUG": 10.0, "-C": 0.0}
+    assert len(stock.attrs["notes"]) == 2
+
+
+def test_largest_accepted_file_stays_within_the_row_limit():
+    row = "2024-01-05,sku1,1,2.00," + "x" * 60 + "\n"
+    csv = ("date,sku,quantity,price,notes\n" + row * 200_000).encode()
+    assert len(load_sales_csv(csv)) == 200_000
+    with pytest.raises(UploadError, match="More than 200,000 rows"):
+        load_sales_csv(csv + row.encode())
+
+
+def test_upload_reports_notes_currency_and_unmatched_stock(client):
+    response = client.post(
+        "/api/forecast",
+        files={
+            "sales": ("orders.csv", shopify_export()),
+            "stock": ("k.csv", b"sku,on_hand,lead_time_days\nMUG,0,\nNOPE,1,7\n"),
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["currency"] == "£" and body["priced"]
+    assert any("1 of 2 products in the stock file match no SKU" in n for n in body["notes"])
+    assert next(i for i in body["items"] if i["sku"] == "MUG")["lead_time_days"] == 14
+    short = client.post("/api/forecast", files={"sales": ("s.csv", shopify_export(weeks=3))})
+    assert short.status_code == 422 and "3 week(s)" in short.json()["detail"]
+
+
+def test_security_headers_on_every_response(client):
+    for response in (client.get("/"), client.get("/static/app.js"), client.post("/api/retrain")):
+        assert "default-src 'self'" in response.headers["content-security-policy"]
+        assert response.headers["x-frame-options"] == "DENY"
+    assert client.get("/api/demo").headers["cache-control"] == "no-store"
+    assert client.get("/docs").status_code == 404
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_download_cells_cannot_run_as_formulas():
+    script = (PACKAGE / "static" / "app.js").read_text(encoding="utf-8")
+    source = re.search(r"^function csvCell.*?^}", script, re.S | re.M).group()
+    values = ["=1+1", "+1", "-1", "@a", "\t=1", "plain", 'a,"b"', -5, "=a,b"]
+    out = subprocess.run(
+        ["node", "-e", f"{source}\nconsole.log(JSON.stringify({json.dumps(values)}.map(csvCell)))"],
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads(out.stdout) == [
+        "'=1+1", "'+1", "'-1", "'@a", "'\t=1", "plain", '"a,""b"""', "-5", '"\'=a,b"',
+    ]  # fmt: skip

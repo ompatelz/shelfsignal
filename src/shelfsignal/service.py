@@ -9,8 +9,6 @@ from . import inventory, model
 from .data import UploadError, Weekly
 from .registry import week_of_year
 
-MAX_ITEMS = 500
-
 
 def reorder_list(
     weekly: Weekly, champion, lead_days: float, stock: pd.DataFrame | None = None
@@ -20,7 +18,8 @@ def reorder_list(
     rows, quantiles = model.forecast(boosters, weekly.qty, week_of_year(weekly), offsets)
     if not len(rows):
         raise UploadError(
-            f"No product has {model.MIN_HISTORY}+ weeks of history and a sale in the last 13 weeks."
+            f"No product has {model.MIN_HISTORY}+ weeks of history and a sale in the last "
+            f"13 weeks. This file covers {len(weekly.weeks)} week(s) of sales."
         )
     skus = [weekly.skus[r] for r in rows]
     assumed = inventory.assumed_stock(skus, weekly.qty[rows, -8:].mean(axis=1))
@@ -30,7 +29,8 @@ def reorder_list(
         on_hand = float(stock.at[sku, "on_hand"]) if known else float(assumed[i])
         days = lead_days
         if known and "lead_time_days" in stock.columns:
-            days = float(stock.at[sku, "lead_time_days"])
+            own = float(stock.at[sku, "lead_time_days"])
+            days = lead_days if np.isnan(own) else own
         price = float(np.nan_to_num(weekly.price[row]))
         items.append(
             {
@@ -45,7 +45,22 @@ def reorder_list(
                 **inventory.plan(quantiles[i], on_hand, days, price),
             }
         )
-    items.sort(key=lambda x: (inventory.ORDER[x["status"]], -x["revenue_at_risk"]))
+    items.sort(
+        key=lambda x: (
+            inventory.ORDER[x["status"]],
+            -x["revenue_at_risk"],
+            99 if x["days_left"] is None else x["days_left"],  # decides when there are no prices
+        )
+    )
+    notes = list(weekly.notes)
+    if stock is not None:
+        notes += stock.attrs.get("notes", ())
+        unmatched = int((~stock.index.isin(weekly.skus)).sum())
+        if unmatched:
+            notes.append(
+                f"{unmatched} of {len(stock)} products in the stock file match no SKU "
+                "in the sales file"
+            )
     # data covers up to the end of the last full week
     as_of = weekly.weeks[-1].date() + timedelta(days=6)
     return {
@@ -57,5 +72,8 @@ def reorder_list(
         "reorder": sum(x["status"] == "reorder" for x in items),
         "revenue_at_risk": round(sum(x["revenue_at_risk"] for x in items), 2),
         "assumed_stock_count": sum(x["stock_assumed"] for x in items),
-        "items": items[:MAX_ITEMS],
+        "currency": weekly.currency,
+        "priced": weekly.priced,
+        "notes": notes,
+        "items": items,
     }

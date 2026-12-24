@@ -5,6 +5,7 @@ const PAGE = matchMedia("(max-width: 640px)").matches ? 6 : 12;
 const narrow = matchMedia("(max-width: 1000px)");
 let items = [];
 let currency = "";
+let asOf = "";
 let selected = null;
 let status = "";
 let limit = PAGE;
@@ -12,7 +13,8 @@ let week = 8;
 
 const fmt = (n, digits = 0) =>
   n.toLocaleString("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: digits });
-const money = (n) => currency + fmt(n);
+let priced = true;
+const money = (n) => (priced ? currency + fmt(n) : "–");
 const name = (item) => item.description || item.sku;
 const runsOut = (item) => (item.days_left === null ? "8+ weeks" : `${item.days_left} days`);
 
@@ -143,6 +145,30 @@ function pickButton(parent, item, className, reveal) {
 
 const byRisk = (a, b) => b.revenue_at_risk - a.revenue_at_risk;
 
+// A cell starting with = + - @ tab or CR would run as a formula in a spreadsheet: mark it as text.
+function csvCell(value) {
+  let text = String(value ?? "");
+  if (typeof value === "string" && /^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function download() {
+  const head = ["sku", "description", "status", "order_qty", "on_hand_used", "stock_source", "lead_time_days",
+    "days_until_out_likely", "days_until_out_high_demand", "cover_weeks", "demand_low", "demand_likely",
+    "demand_high", "unit_price", "revenue_at_risk"];
+  const rows = items.map((i) => [i.sku, i.description, labels[i.status], i.order_qty, i.on_hand,
+    i.stock_assumed ? "ASSUMED (made up)" : "your stock file", i.lead_time_days,
+    i.days_left ?? "over 56", i.days_left_early ?? "over 56", i.window_weeks, i.demand_p10, i.demand_p50,
+    i.demand_p90, priced ? i.price : "", priced ? i.revenue_at_risk : ""]);
+  // the byte order mark makes Excel read it as UTF-8
+  const text = "\ufeff" + [head, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  link.download = `reorder-list-${asOf}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function drawTimeline() {
   const soon = items.filter((i) => i.days_left !== null);
   const shown = soon.slice().sort(byRisk).slice(0, 10).sort((a, b) => a.days_left - b.days_left);
@@ -150,7 +176,7 @@ function drawTimeline() {
   const weeks = Math.min(8, Math.max(4, Math.ceil((Math.max(0, ...shown.map((i) => i.days_left)) * 1.2) / 7)));
   const percent = (days) => `${Math.min(days / (weeks * 7), 1) * 100}%`;
   $("timeline-sub").textContent = soon.length
-    ? `${fmt(soon.length)} of ${fmt(items.length)} products likely run out within 8 weeks. ${shown.length < soon.length ? `These ${shown.length} have the most money at risk.` : ""}`
+    ? `${fmt(soon.length)} of ${fmt(items.length)} products likely run out within 8 weeks. ${shown.length < soon.length ? `These ${shown.length} ${priced ? "have the most money at risk" : "are shown"}.` : ""}`
     : "No product is likely to run out within 8 weeks.";
   $("axis").replaceChildren();
   for (let w = 0; w <= weeks; w += 1) {
@@ -162,7 +188,7 @@ function drawTimeline() {
     const li = el($("timeline"), "li");
     const button = pickButton(li, item, `lane ${item.status}`, "scroll");
     const label = el(button, "span", "lane-name", name(item));
-    el(label, "small", "", `${money(item.revenue_at_risk)} at risk`);
+    el(label, "small", "", priced ? `${money(item.revenue_at_risk)} at risk` : "no price");
     const track = el(button, "span", "track");
     el(track, "i", "zone").style.width = percent(item.lead_time_days);
     const early = item.days_left_early ?? item.days_left;
@@ -221,8 +247,12 @@ function render() {
   $("more").hidden = matches.length <= limit;
 }
 
-function show(data, source) {
+function show(data, source, demo = false) {
   items = data.items;
+  $("download").disabled = false;
+  currency = data.currency || currency;
+  priced = data.priced;
+  asOf = data.as_of;
   // a new list starts unfiltered, so an old search cannot hide it
   limit = PAGE;
   status = "";
@@ -236,8 +266,10 @@ function show(data, source) {
   $("t-ok").textContent = fmt(data.products - data.urgent - data.reorder);
   $("t-risk").textContent = money(data.revenue_at_risk);
   const assumed = data.assumed_stock_count;
-  $("t-where").textContent = currency ? "in the demo shop" : "in your file (in its price units)";
-  $("t-sales").textContent = currency ? "Real sales" : "Your sales";
+  $("t-where").textContent = demo
+    ? "in the demo shop"
+    : !priced ? "(your file gives no usable prices)" : currency ? "in your file" : "in your file (in its price units)";
+  $("t-sales").textContent = demo ? "Real sales" : "Your sales";
   $("t-stock").textContent = !assumed ? "your stock levels" : assumed === data.products ? "assumed stock" : "partly assumed stock";
   let note = `${source}. Forecast from sales up to ${data.as_of}.`;
   if (data.assumed_stock_count) {
@@ -246,6 +278,7 @@ function show(data, source) {
   if (data.skipped_products) {
     note += ` ${data.skipped_products} products skipped (under 8 weeks of history or no recent sales).`;
   }
+  if (data.notes.length) note += ` Check: ${data.notes.join("; ")}.`;
   $("notice").textContent = note;
   selected = items[0];
   drawHero();
@@ -259,7 +292,7 @@ async function request(url, options) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = typeof body.detail === "string" ? body.detail : "please check the inputs";
-    throw new Error(detail);
+    throw new Error(response.status >= 500 && response.status !== 503 ? "something went wrong on the server." : detail);
   }
   return body;
 }
@@ -293,6 +326,7 @@ $("search").addEventListener("input", () => {
   limit = PAGE;
   render();
 });
+$("download").addEventListener("click", download);
 $("more").addEventListener("click", () => {
   limit += 24;
   render();
@@ -361,7 +395,7 @@ $("upload").addEventListener("submit", async (event) => {
 request("/api/demo")
   .then((data) => {
     currency = "£";
-    show(data, "Demo: a real UK online retailer (2009 to 2011)");
+    show(data, "Demo: a real UK online retailer (2009 to 2011)", true);
   })
   .catch((error) => ($("notice").textContent = `Could not load the demo: ${error.message}`));
 loadModel().catch((error) => ($("model").textContent = error.message));

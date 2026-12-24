@@ -140,7 +140,7 @@ svg .hist { fill:var(--green); opacity:.8; }
 .read { font-size:13px; margin:6px 0 0; font-variant-numeric:tabular-nums; }
 
 .upload, .trust { padding-top:72px; scroll-margin-top:0; }
-form { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; }
 .drop { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; min-height:200px; padding:28px; background:var(--card); border:2px dashed #8fb0a0; border-radius:22px; cursor:pointer; transition:background .15s, border-color .15s; }
 .drop strong { font:650 22px/1.2 var(--display); letter-spacing:-0.02em; }
 .drop span { color:var(--muted); font-size:13px; max-width:30em; }

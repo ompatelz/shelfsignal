@@ -28,6 +28,18 @@ PACKAGE = Path(__file__).parent
 DEMO_DATA = PACKAGE / "assets" / "demo_weekly.csv.gz"
 MAX_BODY = 2 * MAX_UPLOAD_BYTES + 64 * 1024  # two files plus multipart framing
 log = logging.getLogger("shelfsignal")
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 
 def create_app(home: str | Path | None = None) -> FastAPI:
@@ -83,10 +95,12 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         if task:
             task.cancel()
 
-    app = FastAPI(title="ShelfSignal", version="0.1.0", lifespan=lifespan)
+    # the built-in docs pages load scripts from a public CDN; /openapi.json stays
+    app = FastAPI(
+        title="ShelfSignal", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None
+    )
 
-    @app.middleware("http")
-    async def guard(request: Request, call_next):
+    def refuse(request: Request) -> JSONResponse | None:
         if request.method == "POST":
             # uvicorn enforces a declared Content-Length; refuse bodies that do not declare one
             length = request.headers.get("content-length", "")
@@ -95,11 +109,16 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             ):
                 return JSONResponse({"detail": "Content-Length is required."}, 411)
             if length and int(length) > MAX_BODY:
-                return JSONResponse({"detail": "Upload is too large."}, 413)
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        if request.url.path in ("/", "/static/app.js", "/static/style.css"):
-            response.headers["Content-Security-Policy"] = "default-src 'self'"
+                limit = MAX_UPLOAD_BYTES // 1024 // 1024
+                return JSONResponse({"detail": f"Upload is larger than {limit} MB."}, 413)
+        return None
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        response = refuse(request) or await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"  # replies hold the shop's figures
         return response
 
     @app.exception_handler(UploadError)
