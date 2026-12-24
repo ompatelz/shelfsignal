@@ -3,6 +3,8 @@ const $ = (id) => document.getElementById(id);
 const labels = { urgent: "Urgent", reorder: "Reorder", ok: "Covered" };
 const PAGE = matchMedia("(max-width: 640px)").matches ? 6 : 12;
 const narrow = matchMedia("(max-width: 1000px)");
+// the GitHub Pages copy (scripts/build_demo.py): recorded replies, no server
+const STATIC = document.documentElement.hasAttribute("data-static");
 let items = [];
 let currency = "";
 let asOf = "";
@@ -100,7 +102,20 @@ function pickWeek(value) {
 function drawHistory() {
   const chart = $("d-history");
   chart.replaceChildren();
-  const history = selected.history;
+  const item = selected;
+  const history = item.history;
+  if (!history) {
+    // the static demo keeps each product's history in its own file
+    request(`data/history/${item.id}.json`)
+      .then((loaded) => {
+        item.history = loaded;
+        if (selected === item) drawHistory();
+      })
+      .catch(() => {
+        if (selected === item) svg(chart, "text", { x: 0, y: 12 }, "Sales history could not be loaded.");
+      });
+    return;
+  }
   const size = Math.round(chart.getBoundingClientRect().width) || 400;
   chart.setAttribute("viewBox", `0 0 ${size} 80`);
   const top = Math.max(...history, 1);
@@ -273,7 +288,7 @@ function show(data, source, demo = false) {
   $("t-stock").textContent = !assumed ? "your stock levels" : assumed === data.products ? "assumed stock" : "partly assumed stock";
   let note = `${source}. Forecast from sales up to ${data.as_of}.`;
   if (data.assumed_stock_count) {
-    note += ` Stock levels for ${data.assumed_stock_count} of ${data.products} products are ASSUMED (made up), so their run-out dates are illustrative. Upload a stock file to use real levels.`;
+    note += ` Stock levels for ${data.assumed_stock_count} of ${data.products} products are ASSUMED (made up), so their run-out dates are illustrative. ${STATIC ? "Run it on your computer to use your own stock file." : "Upload a stock file to use real levels."}`;
   }
   if (data.skipped_products) {
     note += ` ${data.skipped_products} products skipped (under 8 weeks of history or no recent sales).`;
@@ -298,7 +313,7 @@ async function request(url, options) {
 }
 
 async function loadModel() {
-  const { champion, drift } = await request("/api/model");
+  const { champion, drift } = await request(STATIC ? "data/model.json" : "api/model");
   const h = champion.holdout;
   const pct = (x) => `${(x * 100).toFixed(1)}%`;
   let text =
@@ -362,7 +377,7 @@ for (const zone of document.querySelectorAll(".drop")) {
   zone.addEventListener("drop", (event) => {
     event.preventDefault();
     zone.classList.remove("over");
-    if (!event.dataTransfer.files.length) return;
+    if (input.disabled || !event.dataTransfer.files.length) return;
     const one = new DataTransfer();
     one.items.add(event.dataTransfer.files[0]);
     input.files = one.files;
@@ -380,7 +395,7 @@ $("upload").addEventListener("submit", async (event) => {
   button.disabled = true;
   say("Forecasting…");
   try {
-    const data = await request("/api/forecast", { method: "POST", body: new FormData(event.target) });
+    const data = await request("api/forecast", { method: "POST", body: new FormData(event.target) });
     currency = "";
     show(data, "Your uploaded file");
     say("Done. Your list is shown above.");
@@ -392,7 +407,7 @@ $("upload").addEventListener("submit", async (event) => {
   }
 });
 
-request("/api/demo")
+request(STATIC ? "data/demo.json" : "api/demo")
   .then((data) => {
     currency = "£";
     show(data, "Demo: a real UK online retailer (2009 to 2011)", true);

@@ -1,6 +1,7 @@
 """HTTP API and static dashboard. Uploaded files are never kept after the request."""
 
 import asyncio
+import json
 import logging
 import os
 import secrets
@@ -10,7 +11,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .data import (
@@ -54,6 +56,12 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @lru_cache(maxsize=1)
     def champion(version):
         return registry.champion()
+
+    @lru_cache(maxsize=8)  # lead_days comes from the URL, so the cache is bounded
+    def demo_json(version, lead_days):
+        with computing:
+            reply = reorder_list(demo_data(), champion(version), lead_days)
+        return json.dumps(reply, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
     def current():
         loaded = champion(registry.champion_version())
@@ -113,6 +121,8 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 return JSONResponse({"detail": f"Upload is larger than {limit} MB."}, 413)
         return None
 
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         response = refuse(request) or await call_next(request)
@@ -135,9 +145,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/demo")
     def demo(lead_days: float = Query(14, ge=1, le=49)):
-        champion_model = current()
-        with computing:
-            return reorder_list(demo_data(), champion_model, lead_days)
+        current()  # 503 without a model
+        body = demo_json(registry.champion_version(), lead_days)
+        return Response(body, media_type="application/json")
 
     @app.post("/api/forecast")
     def forecast(

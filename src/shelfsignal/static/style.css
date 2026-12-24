@@ -1,5 +1,5 @@
-@font-face { font-family:"Bricolage"; src:url("/static/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); font-weight:200 800; font-display:swap; }
-@font-face { font-family:"Instrument"; src:url("/static/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight:400 700; font-display:swap; }
+@font-face { font-family:"Bricolage"; src:url("fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2"); font-weight:200 800; font-display:swap; }
+@font-face { font-family:"Instrument"; src:url("fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight:400 700; font-display:swap; }
 
 :root { color-scheme:light; --bg:#f3f6f2; --card:#fff; --ink:#10221b; --muted:#4f625a; --line:#d6dfd8;
   --green:#0d5c45; --deep:#0b2c22; --tint:#e2ede6; --urgent:#b32d14; --reorder:#8a5200; --urgent-tint:#fbeae4;
@@ -147,6 +147,10 @@ form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; 
 .drop:hover, .drop.over { background:var(--tint); border-color:var(--green); }
 .drop.filled { border-style:solid; border-color:var(--green); }
 .drop input { max-width:100%; font-size:13px; }
+.drop:has(input:disabled), .btn:disabled { cursor:default; }
+.drop:has(input:disabled) { opacity:.55; }
+.demo-banner { margin:0; padding:9px 16px; text-align:center; background:var(--deep); color:#fff; font-size:13px; }
+.demo-banner a { color:#ffd28a; white-space:nowrap; }
 .form-end { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:14px 22px; }
 .form-end input { width:84px; margin-left:8px; }
 .form-end p { flex-basis:100%; margin:0; font-weight:600; }

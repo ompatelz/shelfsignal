@@ -6,9 +6,9 @@
   <title>ShelfSignal: see what will run out, and what it costs</title>
   <meta name="description" content="ShelfSignal turns a retailer's sales history into a reorder list: what will run out, when, and how much money is at stake.">
   <meta name="theme-color" content="#f3f6f2">
-  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="/static/fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="static/fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
   <a class="skip" href="#app">Skip to the reorder list</a>
@@ -102,7 +102,7 @@
         <div class="form-end">
           <label>Default lead time in days <input type="number" name="lead_days" value="14" min="1" max="49" required></label>
           <button class="btn">Build my reorder list</button>
-          <a href="/static/example-sales.csv" download>Download an example file (made-up data)</a>
+          <a href="static/example-sales.csv" download>Download an example file (made-up data)</a>
           <p id="upload-status" role="status"></p>
         </div>
       </form>
@@ -132,6 +132,6 @@
     Daqing Chen, UCI Machine Learning Repository,
     <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, aggregated to weekly totals.
   </footer>
-  <script src="/static/app.js"></script>
+  <script src="static/app.js"></script>
 </body>
 </html>

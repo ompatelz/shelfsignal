@@ -2,6 +2,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -398,3 +399,19 @@ def test_download_cells_cannot_run_as_formulas():
     assert json.loads(out.stdout) == [
         "'=1+1", "'+1", "'-1", "'@a", "'\t=1", "plain", '"a,""b"""', "-5", '"\'=a,b"',
     ]  # fmt: skip
+
+
+def test_static_demo_is_recorded_from_the_app(tmp_path, client):
+    script = Path(__file__).parents[1] / "scripts" / "build_demo.py"
+    subprocess.run([sys.executable, str(script), str(tmp_path / "site")], check=True)
+    site = tmp_path / "site"
+    real = client.get("/api/demo").json()
+    recorded = json.loads((site / "data" / "demo.json").read_text(encoding="utf-8"))
+    for item in recorded["items"]:
+        path = site / "data" / "history" / f"{item.pop('id')}.json"
+        item["history"] = json.loads(path.read_text(encoding="utf-8"))
+    assert recorded == real
+    page = (site / "index.html").read_text(encoding="utf-8")
+    assert "Content-Security-Policy" in page and "CC BY 4.0" in page and "data-static" in page
+    assert page.count(" disabled") >= 4
+    assert not re.search(r'(href|src)="/', page)  # it is served under /shelfsignal/

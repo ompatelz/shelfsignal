@@ -8,3 +8,4 @@ dist/
 var/
 data/raw/
 var_*.log
+_site/
