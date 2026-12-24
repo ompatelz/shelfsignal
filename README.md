@@ -1,1 +1,152 @@
 # ShelfSignal
+
+[![CI](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml/badge.svg)](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml)
+
+A reorder list for online retailers: what will run out, when, and how much money is at stake.
+
+A single "you will sell 300" forecast hides the risk. ShelfSignal forecasts a low, likely and high
+value (P10, P50, P90) of each product's demand over the next 1 to 8 weeks, then turns that and your
+stock on hand into an order quantity.
+
+![Dashboard showing urgent and reorder products with estimated revenue at risk](docs/dashboard.png)
+
+*The demo uses real sales data with **made-up stock levels** (the dataset has none), labelled as
+"assumed" in the interface.*
+
+## Quickstart
+
+Needs [uv](https://docs.astral.sh/uv/). On Linux, LightGBM also needs `libgomp1`.
+
+```bash
+uv sync
+uv run shelfsignal serve      # http://127.0.0.1:8000
+```
+
+The repository ships a trained model and a small data sample, so this works with no downloads.
+Upload your own file on the page, or with curl:
+
+```bash
+curl -F sales=@src/shelfsignal/static/example-sales.csv -F lead_days=14 \
+  http://127.0.0.1:8000/api/forecast
+```
+
+| File | Required columns | Optional |
+|---|---|---|
+| Sales CSV (max 5 MB, 200k rows, 2,000 products) | `date` (ISO 8601), `sku`, `quantity` | `price`, `description` |
+| Stock CSV | `sku`, `on_hand` | `lead_time_days` (1 to 49) |
+
+A product needs at least 8 weeks of history and a sale in the last 13 weeks. Uploads are processed
+in memory and never written to the registry or database.
+
+## How it works
+
+```mermaid
+flowchart LR
+  raw[UCI Online Retail II] -->|shelfsignal prepare| weekly[Weekly demand per product]
+  weekly --> train[LightGBM quantile models]
+  train --> gate{Beats the champion<br/>on a 12-week holdout?}
+  gate -->|yes| champion[(Champion model)]
+  gate -->|no| history[(Registry: SQLite + files)]
+  champion --> history
+  upload[Sales + stock CSV] --> api[FastAPI]
+  champion --> api
+  api --> ui[Dashboard: reorder list]
+  weekly --> drift[Drift check] --> history
+```
+
+- **Model.** One LightGBM model per quantile, shared by all products. Demand is divided by each
+  product's recent sales level, and the horizon is a feature, so multi-week totals are forecast
+  directly (weekly quantiles cannot simply be added up).
+- **Reorder rules** (`inventory.py`). *Urgent*: likely (P50) to run out before a new order arrives.
+  *Reorder*: the high (P90) demand over lead time plus one week exceeds stock; the order quantity is
+  that gap. *Revenue at risk* is price × expected unmet demand, approximated from the three
+  quantiles (0.3, 0.4, 0.3 weights).
+- **Promotion gate** (`registry.py`). A retrain trains on all but the last 12 weeks and replaces the
+  champion only if it lowers pinball loss by at least 0.5% on those weeks. The model that was scored
+  is the one that serves. The first model must beat the moving-average baseline.
+- **Drift check.** Population stability index of the last 8 weeks of weekly demand against the 26
+  weeks before the champion's training cut-off (flag above 0.2), plus interval coverage (flag
+  outside 70 to 90%).
+
+## Results
+
+Rolling-origin backtest on 4,699 products: 10 origins four weeks apart (training cut-offs
+2011-01-31 to 2011-10-10), retrained at each one on past data only, scored on the following 1 to 8
+weeks (232,032 forecasts). Both baselines get P10/P90 ranges built from their own past errors, so
+they are compared on equal terms. Full numbers, per horizon and per fold:
+[`docs/backtest.json`](docs/backtest.json).
+
+| Method | Pinball loss | WAPE | Actuals inside P10 to P90 (target 80%) |
+|---|---|---|---|
+| **ShelfSignal** | **0.170** | **49.0%** | 69.0% |
+| 4-week moving average | 0.209 | 57.4% | 80.2% |
+| Last week repeated | 0.268 | 75.0% | 79.6% |
+
+Pinball loss is the mean over P10, P50 and P90, divided by total units sold. Lower is better for
+pinball and WAPE.
+
+**Where it wins:** lower pinball loss and WAPE than both baselines in all 10 folds and at all 8
+horizons (pinball 19% below the moving average overall).
+
+**Where it loses:**
+- **Its ranges are too narrow.** Only 69% of actuals fall inside an interval meant to hold 80%,
+  while the simple baselines are close to 80%. Most of the miss is at the low end: 19% of actuals
+  fall below P10 instead of 10% (and 12% above P90).
+- **Error is large in absolute terms.** A 49% WAPE means individual product forecasts are often far
+  off, and one week ahead is the hardest (67%).
+
+## Retraining and operations
+
+| What | How |
+|---|---|
+| Manual | `uv run shelfsignal retrain`, or `POST /api/retrain` with `Authorization: Bearer $SHELFSIGNAL_ADMIN_TOKEN` (disabled when the token is unset) |
+| Scheduled | set `SHELFSIGNAL_RETRAIN_HOURS` (off by default) |
+| Drift | `uv run shelfsignal drift` or `POST /api/drift` |
+| Model and history | `GET /api/model` |
+
+The web process retrains on the bundled 300-product sample. See [`.env.example`](.env.example).
+
+## Reproduce the model
+
+Download [Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii) (about 45 MB),
+unzip it, then:
+
+```bash
+uv run shelfsignal prepare path/to/online_retail_II.xlsx   # weekly demand and demo sample
+uv run shelfsignal backtest                                # slow: retrains 10 times
+uv run shelfsignal train                                   # rebuilds the shipped model
+```
+
+## Development
+
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run pytest
+```
+
+CI runs those, builds the Docker image and smoke-tests it under a 512 MB memory limit.
+[`render.yaml`](render.yaml) is a Render blueprint; the app has not been deployed.
+
+## Limitations
+
+- Stock levels, lead times and stock already on order are not in the data. Demo stock is made up,
+  lead time is your input, and on-order stock is ignored.
+- Sales are not demand: weeks where a product was out of stock look like low demand.
+- Trained on one UK gift retailer from 2009 to 2011, with about two years of history, so only one
+  earlier Christmas to learn from. Accuracy on your data is unknown; the page does not backtest
+  uploads.
+- No promotions, price changes or holidays as inputs.
+- The demo sample is the top 300 products by recent volume. A retrain in the web app is judged on
+  those only, so a model that wins there may be worse on slower products.
+- On hosts with temporary disks, retrained models are lost on restart and the shipped one returns.
+- There is no user login. Do not upload confidential data to an instance you do not control.
+- Retraining has not been tested under a 512 MB memory limit.
+
+## Data and licence
+
+Demo data and model are derived from **Online Retail II** by Daqing Chen, [UCI Machine Learning
+Repository](https://doi.org/10.24432/C5CG6D), licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: non-product lines and cancelled
+sales removed, aggregated to weekly totals per product; the committed sample keeps 300 products.
+
+Code is [MIT licensed](LICENSE).
