@@ -2,8 +2,11 @@
 // Runs the project's Python import and forecasting code in the browser (static demo only).
 // Nothing here sends data anywhere: it only downloads code and the model.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.4/full/"; // also in scripts/build_demo.py
-// by URL, so that scikit-learn, an optional dependency of LightGBM, is not downloaded
-const LIGHTGBM = `${PYODIDE}lightgbm-4.6.0-py3-none-pyemscripten_2025_0_wasm32.whl`;
+// Unpacked from its file, so that scikit-learn, an optional dependency of LightGBM, is not
+// downloaded. Pyodide does not check packages installed this way, so the hash from its own
+// pyodide-lock.json is checked here.
+const LIGHTGBM = "lightgbm-4.6.0-py3-none-pyemscripten_2025_0_wasm32.whl";
+const LIGHTGBM_HASH = "sha256-7P8eGSZ9BHP+GXgULBO94DFtqmKUiDHyTGRF6EB8aRA=";
 let ready;
 
 async function start(root) {
@@ -13,7 +16,10 @@ async function start(root) {
   const python = await loadPyodide({ indexURL: PYODIDE });
   say("Downloading NumPy, pandas and LightGBM…");
   await python.loadPackage(["numpy", "pandas", "scipy"]);
-  await python.loadPackage(LIGHTGBM);
+  const wheel = await fetch(PYODIDE + LIGHTGBM, { integrity: LIGHTGBM_HASH });
+  if (!wheel.ok) throw new Error("could not download LightGBM.");
+  // unpacked from memory: loadPackage would fetch it a second time, unchecked
+  python.unpackArchive(await wheel.arrayBuffer(), "wheel");
   say("Downloading the trained model…");
   python.FS.mkdirTree("/app/shelfsignal");
   python.FS.mkdirTree("/app/model");
