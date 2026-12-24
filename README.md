@@ -1,13 +1,10 @@
 # ShelfSignal
 
-**Turns a retailer's sales history into a reorder list: what will run out, when, and how much money is at stake.**
+**Upload your shop's sales and see what will run out, when, how much to reorder and how much money is at stake.**
 
-[![CI](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml/badge.svg)](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml)
-[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+**[Open the live demo](https://ompatelz.github.io/shelfsignal/)** (nothing to install; real sales data, made-up stock levels)
 
-![Demo: reorder list, product forecast, CSV upload and measured results](docs/demo.gif)
-
-[Watch the demo as video (MP4)](docs/demo.mp4)
+[![Reorder list with a mini forecast per product and one product's forecast chart](docs/screenshot.png)](https://ompatelz.github.io/shelfsignal/)
 
 | Backtest on 232,032 forecasts | ShelfSignal | 4-week moving average |
 |---|---|---|
@@ -15,14 +12,26 @@
 | Weighted error, WAPE | **49.2%** | 57.4% |
 | Actuals inside the P10 to P90 range (target 80%) | 78.7% | 80.2% |
 
+A 49% error means single products are often far off: see [where it loses](#results).
+
+[![CI](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml/badge.svg)](https://github.com/ompatelz/shelfsignal/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 A single "you will sell 300" forecast hides the risk. ShelfSignal forecasts a low, likely and high
 value (P10, P50, P90) of each product's demand over the next 1 to 8 weeks, then turns that and your
 stock on hand into an order quantity.
 
-![Reorder list with a mini forecast per product and one product's forecast chart](docs/screenshot.png)
-
 *The demo uses real sales data with **made-up stock levels** (the dataset has none), labelled as
 "assumed" in the interface.*
+
+![Demo: reorder list, product forecast, CSV download, upload and measured results](docs/demo.gif)
+
+[Watch the demo as video (MP4)](docs/demo.mp4)
+
+The live demo is static: replies recorded from the app and model by
+[`scripts/build_demo.py`](scripts/build_demo.py), rebuilt by GitHub Actions. Search, filters,
+forecast charts and the CSV download work there; uploading your own files needs the app running
+on your computer.
 
 ## Quickstart
 
@@ -159,7 +168,8 @@ uv run pytest
 ```
 
 CI runs those, builds the Docker image and smoke-tests it under a 512 MB memory limit.
-[`render.yaml`](render.yaml) is a Render blueprint; the app has not been deployed.
+[`render.yaml`](render.yaml) is a Render blueprint; the server has not been deployed (the live demo
+is a static copy). The Pages workflow builds the demo with `uv run python scripts/build_demo.py _site`.
 
 ## Limitations
 
