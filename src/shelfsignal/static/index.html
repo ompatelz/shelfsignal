@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ShelfSignal: reorder list</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>ShelfSignal</h1>
+    <p>What will run out, when, and how much money is at stake.</p>
+  </header>
+  <main>
+    <p id="notice" class="notice" role="status">Loading the demo catalogue…</p>
+
+    <section class="tiles" aria-label="Summary">
+      <div class="tile urgent"><strong id="t-urgent">–</strong><span>urgent: likely to run out before a new order lands</span></div>
+      <div class="tile reorder"><strong id="t-reorder">–</strong><span>reorder now to stay covered</span></div>
+      <div class="tile"><strong id="t-risk">–</strong><span>estimated revenue at risk (lead time + 1 week)</span></div>
+    </section>
+
+    <details class="panel">
+      <summary>Use your own sales data</summary>
+      <form id="upload">
+        <label>Sales CSV <small>columns: date, sku, quantity; optional price, description. Max 5 MB.
+          <a href="/static/example-sales.csv" download>Example file (made-up data)</a></small>
+          <input type="file" name="sales" accept=".csv,text/csv" required></label>
+        <label>Stock CSV, optional <small>columns: sku, on_hand; optional lead_time_days.</small>
+          <input type="file" name="stock" accept=".csv,text/csv"></label>
+        <label>Default lead time in days
+          <input type="number" name="lead_days" value="14" min="1" max="49" required></label>
+        <button>Build my reorder list</button>
+        <small>Files are processed in memory and not stored.</small>
+      </form>
+    </details>
+
+    <div class="controls">
+      <label>Show <select id="filter">
+        <option value="">all products</option>
+        <option value="urgent">urgent</option>
+        <option value="reorder">reorder</option>
+        <option value="ok">covered</option>
+      </select></label>
+      <label>Search <input id="search" type="search" placeholder="SKU or name"></label>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Status</th><th>Product</th><th class="n">On hand</th><th class="n">Runs out in</th>
+          <th class="n">Demand in window<br><small>likely (low to high)</small></th>
+          <th class="n">Order qty</th><th class="n">At risk</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="count" class="muted"></p>
+
+    <section class="panel">
+      <h2>How much to trust this</h2>
+      <p id="model" class="muted">Loading model details…</p>
+    </section>
+  </main>
+  <footer>
+    Demo data: <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">Online Retail II</a>,
+    Daqing Chen, UCI Machine Learning Repository,
+    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, aggregated to weekly totals.
+  </footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
