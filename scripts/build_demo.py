@@ -25,11 +25,9 @@ CSP = (
 # what the browser needs to run an upload: the server's own import, model and reorder code
 MODULES = ("__init__", "data", "model", "inventory", "service", "browser")
 BANNER = (
-    '<p class="demo-banner">Static demo with <strong>assumed (made-up) stock levels</strong>. '
-    'Sales data: <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">'
-    "Online Retail II</a> by Daqing Chen, "
-    '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. '
-    f'<a href="{REPO}">Code on GitHub</a></p>'
+    '<aside class="demo-banner" aria-label="About this demo">Demo shop: real sales, '
+    "<strong>made-up stock levels</strong>. "
+    f'<a href="{REPO}">Code on GitHub</a></aside>'
 )
 
 
