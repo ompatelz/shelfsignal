@@ -247,6 +247,10 @@ def _dates(column: pd.Series) -> pd.Series:
     numeric = day.str.extract(r"^(\d{1,2})([/.-])(\d{1,2})[/.-](\d{2}|\d{4})$")
     if numeric[0].notna().all():
         first, second = numeric[0].astype(int), numeric[2].astype(int)
+        impossible = (first > 12) & (second > 12)
+        if impossible.any():
+            value = text.loc[impossible].iloc[0][:30]
+            raise UploadError(f"'{value}' on row {_row(impossible)} is not a real date.")
         day_first = (first > 12).any() or (numeric[1] == ".").all()
         month_first = (second > 12).any()
         if day_first == month_first:

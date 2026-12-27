@@ -45,6 +45,7 @@ def synthetic(products=40, weeks=60, seed=0) -> Weekly:
         (b"date,sku\n2024-01-01,a\n", "Missing column"),
         (b"date,sku,quantity\n", "no data rows"),
         (b"date,sku,quantity\n01/02/2024,a,1\n", "day/month or month/day"),
+        (b"date,sku,quantity\n13-13-2024,a,1\n", "not a real date"),
         (b"date,sku,quantity\n2024-01-01,a,lots\n", "invalid number"),
         (b"date,sku,quantity\n2024-01-01,a,inf\n", "invalid number"),
         (b"date,sku,quantity\n2024-01-01,,1\n", "needs a 'sku'"),
