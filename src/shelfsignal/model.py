@@ -17,6 +17,8 @@ HORIZONS = range(1, 9)
 MAX_H = max(HORIZONS)
 MIN_HISTORY = 8
 CALIBRATION_LAGS = (8, 12, 16)  # weeks before the cut-off; all 8 target weeks are observed by then
+SES_ALPHA = 0.25  # fixed, never tuned on test weeks
+BASELINES = ("naive", "moving_avg", "median8", "exp_smoothing")
 FEATURES = [
     "h", "log_scale", "last1", "mean4", "mean13", "mean26", "std13", "active13", "age",
     "week_of_year", "last_year", "market4", "market_last_year",
@@ -40,11 +42,20 @@ def eligible(qty: np.ndarray, t: int) -> np.ndarray:
     return (t - first + 1 >= MIN_HISTORY) & (qty[:, max(0, t - 12) : t + 1].sum(axis=1) > 0)
 
 
+def smoothed_level(past: np.ndarray) -> np.ndarray:
+    """Simple exponential smoothing of weekly sales, starting at each product's first sale."""
+    first = np.argmax(past > 0, axis=1)
+    level = past[np.arange(len(past)), first]
+    for week in range(past.shape[1]):
+        level = np.where(week > first, level + SES_ALPHA * (past[:, week] - level), level)
+    return level
+
+
 def features(qty: np.ndarray, week_of_year: np.ndarray, t: int, h: int):
     """Features for every eligible product at origin t. Uses only weeks <= t.
 
-    Returns (row indices, X, scale, baseline points) where points has 'naive' and 'moving_avg'
-    forecasts of the h-week total.
+    Returns (row indices, X, scale, baseline points) where points has one forecast of the h-week
+    total per name in BASELINES.
     """
     rows = np.flatnonzero(eligible(qty, t))
     past = qty[rows, : t + 1]
@@ -79,13 +90,18 @@ def features(qty: np.ndarray, week_of_year: np.ndarray, t: int, h: int):
             np.full(n, market_last_year),
         ]
     )
-    points = {"naive": past[:, -1] * h, "moving_avg": mean(4) * h}
+    points = {
+        "naive": past[:, -1] * h,
+        "moving_avg": mean(4) * h,
+        "median8": np.median(past[:, -8:], axis=1) * h,
+        "exp_smoothing": smoothed_level(past) * h,
+    }
     return rows, X, scale, points
 
 
 def dataset(qty: np.ndarray, week_of_year: np.ndarray, origins):
     """Stack (features, actual h-week totals) for every origin and every horizon that fits."""
-    parts = {k: [] for k in ("X", "y", "h", "scale", "naive", "moving_avg")}
+    parts = {k: [] for k in ("X", "y", "h", "scale", *BASELINES)}
     for t in origins:
         for h in HORIZONS:
             if t + h >= qty.shape[1]:
@@ -112,7 +128,7 @@ def train(qty, week_of_year, train_end: int, rounds: int = 300, max_rows: int = 
     data = dataset(seen, week_of_year, range(MIN_HISTORY - 1, train_end))
     level = data["h"] * data["scale"]
     errors = {}
-    for name in ("naive", "moving_avg"):
+    for name in BASELINES:
         relative = (data["y"] - data[name]) / level
         errors[name] = np.array(
             [
