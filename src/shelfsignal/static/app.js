@@ -85,7 +85,8 @@ function drawForecast() {
     "aria-label",
     `Cumulative demand in 8 weeks: likely ${fmt(item.forecast[7][1])}, low ${fmt(item.forecast[7][0])}, high ${fmt(item.forecast[7][2])}. Stock ${fmt(item.on_hand)}. Use left and right arrow keys to read each week.`,
   );
-  chart.onpointermove = (event) => {
+  // pointerdown too: a tap on a phone moves nothing
+  chart.onpointerdown = chart.onpointermove = (event) => {
     const box = chart.getBoundingClientRect();
     pickWeek(((event.clientX - box.left - 46) / (box.width - 56)) * 8);
   };
@@ -216,8 +217,10 @@ function drawTimeline() {
   shown.forEach((item, row) => {
     const li = el($("timeline"), "li");
     const button = pickButton(li, item, `lane ${item.status}`, "scroll");
+    const atRisk = priced ? `${money(item.revenue_at_risk)} at risk` : "no price";
+    button.setAttribute("aria-label", `${name(item)}, ${atRisk}, runs out in ${runsOut(item)}`);
     const label = el(button, "span", "lane-name", name(item));
-    el(label, "small", "", priced ? `${money(item.revenue_at_risk)} at risk` : "no price");
+    el(label, "small", "", atRisk);
     const track = el(button, "span", "track");
     el(track, "i", "zone").style.width = percent(item.lead_time_days);
     const early = item.days_left_early ?? item.days_left;
@@ -417,8 +420,11 @@ $("search").addEventListener("input", () => {
 $("download").addEventListener("click", download);
 $("template").addEventListener("click", () => save("my-stock.csv", stockSheet(items)));
 $("more").addEventListener("click", () => {
+  const first = limit;
   limit += 24;
   render();
+  // the button may now be hidden, which would drop keyboard focus to the top of the page
+  $("rows").querySelectorAll("button")[first]?.focus();
 });
 $("d-forecast").addEventListener("keydown", (event) => {
   const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
@@ -476,10 +482,14 @@ $("upload").addEventListener("submit", async (event) => {
     show(data, "Your uploaded file");
     say("Done. Your list is shown above.");
     $("app").scrollIntoView();
+    $("notice").tabIndex = -1;
+    $("notice").focus({ preventScroll: true });
   } catch (error) {
     say(`Upload failed: ${error.message} The list is unchanged.`);
   } finally {
     button.disabled = false;
+    // disabling the button while it had focus dropped focus to the page
+    if (document.activeElement === document.body) button.focus({ preventScroll: true });
   }
 });
 
