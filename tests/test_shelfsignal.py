@@ -115,6 +115,15 @@ def test_features_never_see_the_future():
     assert np.array_equal(before, after, equal_nan=True)
 
 
+def test_exponential_smoothing_and_median_baselines():
+    # starts at the first sale, so leading zeros do not drag the level down
+    assert model.smoothed_level(np.array([[0.0, 0.0, 8.0, 4.0]])) == pytest.approx([7.0])
+    qty = np.array([[5.0] * 7 + [100.0]])
+    points = model.features(qty, np.arange(8), 7, 2)[3]
+    assert points["median8"] == pytest.approx([10.0])
+    assert set(points) == set(model.BASELINES)
+
+
 def test_forecast_quantiles_are_ordered_and_cumulative():
     data = synthetic()
     woy = registry.week_of_year(data)
@@ -250,8 +259,13 @@ def test_published_results_match_the_backtest():
     report = json.loads((root / "docs" / "backtest.json").read_text())
     readme = (root / "README.md").read_text(encoding="utf-8")
     page = (PACKAGE / "static" / "index.html").read_text(encoding="utf-8")
-    for method in ("model", "moving_avg", "naive"):
-        s = report["overall"][method]
+    overall = report["overall"]
+    best = min((s["pinball"] for n, s in overall.items() if not n.startswith("model")))
+    # the headline figure is measured against the strongest simple method
+    headline = f"{1 - overall['model']['pinball'] / best:.0%}"
+    assert headline in readme and f'id="t-big">{headline}<' in page
+    for method in ("model", *model.BASELINES):
+        s = overall[method]
         for text in (
             f"{s['pinball']:.3f}",
             f"{s['wape']:.1%}",

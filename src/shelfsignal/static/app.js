@@ -217,10 +217,15 @@ function drawTimeline() {
   shown.forEach((item, row) => {
     const li = el($("timeline"), "li");
     const button = pickButton(li, item, `lane ${item.status}`, "scroll");
-    const atRisk = priced ? `${money(item.revenue_at_risk)} at risk` : "no price";
-    button.setAttribute("aria-label", `${name(item)}, ${atRisk}, runs out in ${runsOut(item)}`);
+    const atRisk = priced
+      ? `${money(item.revenue_at_risk)} at risk${item.stock_assumed ? ", made-up stock" : ""}`
+      : "no price";
+    // starts with the visible text, so voice control can address it
+    button.setAttribute("aria-label", `${name(item)}, ${atRisk}, ${runsOut(item)} until it runs out`);
     const label = el(button, "span", "lane-name", name(item));
+    label.append(" "); // screen readers and axe would otherwise join the two
     el(label, "small", "", atRisk);
+    button.append(" ");
     const track = el(button, "span", "track");
     el(track, "i", "zone").style.width = percent(item.lead_time_days);
     const early = item.days_left_early ?? item.days_left;
@@ -244,9 +249,30 @@ function drawHero() {
     const li = el($("hero-next"), "li");
     el(li, "span", "", name(item));
     el(li, "em", "", item.days_left === 0 ? "out now" : `${item.days_left} days left`);
-    el(li, "b", "", money(item.revenue_at_risk));
+    el(li, "b", "", `order ${fmt(item.order_qty)}`);
   }
   if (!urgent.length) el($("hero-next"), "li", "", "Nothing is likely to run out before a new order could arrive.");
+}
+
+// Money is a headline only when every stock level behind it came from the user's file.
+function drawTicket(data) {
+  const assumed = data.assumed_stock_count;
+  let head = assumed === data.products ? "No stock levels yet: stock is made up" : "Some stock levels are still made up";
+  let big = fmt(data.products);
+  let note = "products forecast from your sales. Add your real stock to see what to reorder and the money at risk.";
+  if (!assumed && data.priced) {
+    head = "Estimated revenue at risk in your file";
+    big = money(data.revenue_at_risk);
+    note = `${currency ? "" : "In your file's price units. "}Expected unmet demand × price, over lead time + 1 week.`;
+  } else if (!assumed) {
+    head = "From your sales and stock files";
+    big = fmt(data.urgent + data.reorder);
+    note = "products to reorder. Your file gives no usable prices, so there is no money estimate.";
+  }
+  $("t-head").textContent = head;
+  $("t-big").textContent = big;
+  $("t-note").textContent = note;
+  $("t-list").textContent = assumed ? "Urgent, as an example only (made-up stock):" : "Urgent in your file:";
 }
 
 function render() {
@@ -274,6 +300,7 @@ function render() {
     const risk = el(button, "span", "num risk");
     el(risk, "i", "sr-only", "Revenue at risk ");
     el(risk, "span", "", money(item.revenue_at_risk));
+    if (priced && item.stock_assumed) el(risk, "small", "", "made-up stock");
   }
   if (!matches.length) el($("rows"), "li", "empty", "No product matches. Clear the search or choose All.");
   $("count").textContent = `${Math.min(limit, matches.length)} of ${matches.length} products shown.`;
@@ -297,14 +324,7 @@ function show(data, source, demo = false) {
   $("t-urgent").textContent = fmt(data.urgent);
   $("t-reorder").textContent = fmt(data.reorder);
   $("t-ok").textContent = fmt(data.products - data.urgent - data.reorder);
-  $("t-risk").textContent = money(data.revenue_at_risk);
-  const assumed = data.assumed_stock_count;
-  $("t-where").textContent = demo
-    ? "in the demo shop"
-    : !priced ? "(your file gives no usable prices)" : currency ? "in your file" : "in your file (in its price units)";
-  $("t-sales").textContent = demo ? "Real sales" : "Your sales";
-  $("t-stock").textContent = !assumed ? "your stock levels" : assumed === data.products ? "assumed stock" : "partly assumed stock";
-  if (!demo && assumed) $("t-stock").textContent = assumed === data.products ? "MADE-UP stock, so only an example" : "partly MADE-UP stock";
+  if (!demo) drawTicket(data);
   let note = `${source}. Forecast from sales up to ${data.as_of}.`;
   if (data.assumed_stock_count) {
     note += ` Stock levels for ${data.assumed_stock_count} of ${data.products} products are ASSUMED (made up), so their run-out dates are illustrative. Upload a stock file to use real levels.`;
@@ -395,7 +415,8 @@ async function loadModel() {
   let text =
     `Model ${champion.version}, trained on sales up to ${champion.train_end}. ` +
     `On the 12 weeks after that: weighted absolute error ${pct(h.model.wape)} ` +
-    `(moving average ${pct(h.moving_avg.wape)}, last week repeated ${pct(h.naive.wape)}). ` +
+    // a model retrained by an older version has no exponential smoothing score
+    (h.exp_smoothing ? `(exponential smoothing ${pct(h.exp_smoothing.wape)}). ` : `(moving average ${pct(h.moving_avg.wape)}). `) +
     `The low-to-high range was meant to contain actual demand 80% of the time and did ${pct(h.model.coverage_10_90)} of the time.`;
   if (drift) {
     text += drift.drift ? ` Drift warning: ${drift.reasons.join("; ")}.` : " Latest drift check: no drift flagged.";
